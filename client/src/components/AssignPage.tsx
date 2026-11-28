@@ -1,0 +1,179 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { api } from '../api';
+import { useApp } from '../store';
+import { fmtDateTime, fmtMonth, money } from '../format';
+import { MoneyField } from './ui';
+import type { BudgetMonth } from '../types';
+import { currentMonth, isValidMonth } from '../../../shared/util';
+
+interface Plan {
+  effective: Record<number, number>;
+  total: number;
+}
+
+/**
+ * Assign money for one month. Every category starts at its Monthly Plan amount (or what it already has, if that is
+ * more); the amounts can be changed here for this month only, and nothing is assigned until it is approved.
+ * The saved Monthly Plan is never changed from this page.
+ */
+export default function AssignPage() {
+  const { data, run, toast } = useApp();
+  const params = useParams();
+  const navigate = useNavigate();
+  const month = isValidMonth(params.month) ? params.month : currentMonth();
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [view, setView] = useState<BudgetMonth | null>(null);
+  /** Only the amounts the user changed; everything else follows the starting amount. */
+  const [edits, setEdits] = useState<Record<number, number>>({});
+  const [busy, setBusy] = useState(false);
+  // Latest edits, so Approve sends what's on screen even if a field commits on the same tap.
+  const latest = useRef(edits);
+  latest.current = edits;
+
+  useEffect(() => {
+    setPlan(null);
+    setView(null);
+    setEdits({});
+    Promise.all([api.get<Plan>('/plan'), api.get<BudgetMonth>(`/budget/${month}`)])
+      .then(([p, v]) => {
+        setPlan(p);
+        setView(v);
+      })
+      .catch((e) => toast(e.message, 'error'));
+  }, [month, toast]);
+
+  const groups = useMemo(
+    () =>
+      data.groups
+        .filter((g) => g.system !== 'internal' && !g.hidden && (data.settings.showCcPayments || g.system !== 'credit_card_payments'))
+        .map((g) => ({ ...g, categories: data.categories.filter((c) => c.groupId === g.id && !c.hidden && c.kind !== 'income') }))
+        .filter((g) => g.categories.length > 0),
+    [data.groups, data.categories, data.settings.showCcPayments],
+  );
+  const current = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const c of view?.groups.flatMap((g) => g.categories) ?? []) m.set(c.id, c.assigned);
+    return m;
+  }, [view]);
+
+  if (!plan || !view) return <div className="page"><div className="spinner" /></div>;
+
+  const ids = groups.flatMap((g) => g.categories.map((c) => c.id));
+  const now = (id: number) => current.get(id) ?? 0;
+  const planned = (id: number) => plan.effective[id] ?? 0;
+  /** Where each amount starts: the plan, without lowering anything already assigned. */
+  const start = (id: number) => Math.max(now(id), planned(id));
+  const value = (id: number) => edits[id] ?? start(id);
+  const setValue = (id: number, cents: number) =>
+    setEdits(({ [id]: _old, ...rest }) => (cents === start(id) ? rest : { ...rest, [id]: cents }));
+
+  const added = ids.reduce((s, id) => s + value(id) - now(id), 0);
+  const total = ids.reduce((s, id) => s + value(id), 0);
+  const rtaAfter = view.readyToAssign.total - added;
+  const changes = ids.filter((id) => value(id) !== now(id)).length;
+  const edited = Object.keys(edits).length;
+  const past = !view.plan.canApply;
+
+  const approve = async () => {
+    const e = latest.current;
+    const amounts = Object.fromEntries(ids.map((id) => [id, e[id] ?? start(id)]));
+    setBusy(true);
+    const r = await run(() => api.post<{ changed: number; added: number }>(`/plan/apply/${month}`, { again: true, amounts }));
+    setBusy(false);
+    if (r) {
+      toast(
+        r.changed === 0
+          ? `${fmtMonth(month)} marked as assigned`
+          : `Assigned ${money(r.added)} for ${fmtMonth(month)} (${r.changed} categor${r.changed === 1 ? 'y' : 'ies'})`,
+        'success',
+      );
+      navigate(`/budget/${month}`);
+    }
+  };
+
+  return (
+    <div className="page plan-page assign-page">
+      <header className="page-head">
+        <h1>Assign for {fmtMonth(month)}</h1>
+        <Link to={`/budget/${month}`} className="btn btn-small btn-ghost">← Budget</Link>
+      </header>
+
+      <p className="muted plan-intro">
+        Each category starts at its <Link to="/plan">Monthly Plan</Link> amount. Change anything you like for {fmtMonth(month)}, then approve.
+        Nothing is assigned until you approve, and your Monthly Plan stays exactly as it is.
+      </p>
+
+      {past && <div className="callout plan-status">{fmtMonth(month)} is in the past. Money can only be assigned this way for this month or a later one.</div>}
+      {!past && view.plan.appliedAt && (
+        <div className="callout plan-status">
+          Already assigned for {fmtMonth(month)} on {fmtDateTime(view.plan.appliedAt)}. Approving again sets the amounts shown below.
+        </div>
+      )}
+      {!past && plan.total === 0 && (
+        <div className="callout plan-status">
+          Your Monthly Plan is empty, so there are no starting amounts. <Link to="/plan">Set it up</Link>, or just type amounts below.
+        </div>
+      )}
+
+      <section className="card plan-list">
+        <div className="card-head">
+          <h2>Amount per category</h2>
+          <button className="btn btn-small btn-ghost" disabled={edited === 0} onClick={() => setEdits({})}>
+            Reset all to plan
+          </button>
+        </div>
+        {groups.map((g) => (
+          <div key={g.id} className="plan-group">
+            <div className="plan-row plan-group-row">
+              <span>{g.name}</span>
+              <span className="num">{money(g.categories.reduce((s, c) => s + value(c.id), 0))}</span>
+            </div>
+            {g.categories.map((c) => {
+              const isEdited = edits[c.id] !== undefined;
+              const diff = value(c.id) - now(c.id);
+              return (
+                <div key={c.id} className={`plan-row assign-row ${isEdited ? 'is-edited' : ''}`}>
+                  <span className="plan-cat">
+                    {c.name}
+                    <span className="muted small assign-sub">
+                      Plan {money(planned(c.id))}
+                      {now(c.id) > 0 && <> · has {money(now(c.id))}</>}
+                      {diff !== 0 && <b className={diff > 0 ? 'assign-up' : 'assign-down'}> · {diff > 0 ? '+' : '−'}{money(Math.abs(diff))}</b>}
+                    </span>
+                  </span>
+                  {isEdited ? (
+                    <button className="linklike small" title={`Back to ${money(start(c.id))}`} onClick={() => setValue(c.id, start(c.id))}>
+                      Reset
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  <MoneyField value={value(c.id)} allowNegative={false} ariaLabel={`Assign to ${c.name} for ${fmtMonth(month)}`} onCommit={(v) => setValue(c.id, v)} />
+                </div>
+              );
+            })}
+          </div>
+        ))}
+        <p className="muted small">Hidden categories aren't listed. A category that already has more than its plan keeps what it has unless you lower it here.</p>
+      </section>
+
+      <div className={`plan-footer ${rtaAfter < 0 ? 'is-over' : ''}`}>
+        <div className="plan-totals">
+          <span>
+            {added >= 0 ? 'Adding' : 'Taking back'} <b>{money(Math.abs(added))}</b> · {money(total)} assigned in all
+          </span>
+          <span className={rtaAfter < 0 ? 'plan-over' : 'plan-left'}>
+            {rtaAfter < 0 ? `${money(-rtaAfter)} more than you have to assign` : `${money(rtaAfter)} left in Ready to Assign`}
+          </span>
+        </div>
+        <div className="row-gap">
+          <Link to={`/budget/${month}`} className="btn btn-ghost">Cancel</Link>
+          <button className="btn btn-primary" disabled={busy || past} onClick={approve}>
+            {busy ? 'Assigning…' : changes === 0 ? 'Mark as assigned' : 'Approve & assign'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -6,7 +6,6 @@ import { fmtMonth, money } from '../format';
 import { CategorySelect, Confirm, Modal, MoneyField, Sheet, useClickOutside } from './ui';
 import { useIsMobile, useMediaQuery } from '../hooks';
 import CategoryTransactions from './CategoryTransactions';
-import { ApplyPlanModal } from './PlanPage';
 import type { BudgetCategory, BudgetGroup, BudgetMonth } from '../types';
 import { TARGET_LABELS, TARGET_TYPES, addMonths, currentMonth, isValidMonth, todayISO } from '../../../shared/util';
 
@@ -97,7 +96,6 @@ export default function BudgetPage() {
   const [drag, setDrag] = useState<Drag | null>(null);
   const [drop, setDrop] = useState<DropTarget | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
-  const [applyPlan, setApplyPlan] = useState(false);
   const isMobile = useIsMobile();
   // Below this width the side panel is hidden, so category details open as a sheet instead.
   const narrow = useMediaQuery('(max-width: 1100px)');
@@ -255,7 +253,7 @@ export default function BudgetPage() {
               </span>
             </div>
             <div className="row-gap">
-              <Link to="/plan" className="btn btn-small btn-ghost">Edit</Link>
+              <Link to="/plan" className="btn btn-small btn-ghost">Edit plan</Link>
               <button
                 className="btn btn-small btn-ghost"
                 title="I've already assigned this month myself"
@@ -263,7 +261,7 @@ export default function BudgetPage() {
               >
                 Skip this month
               </button>
-              <button className="btn btn-small btn-primary" onClick={() => setApplyPlan(true)}>Auto-assign</button>
+              <Link to={`/assign/${bm}`} className="btn btn-small btn-primary">Review & assign</Link>
             </div>
           </div>
         )}
@@ -320,6 +318,7 @@ export default function BudgetPage() {
               <button key={f} className={`chip ${filter === f ? 'active' : ''}`} onClick={() => setFilter(f)}>{label}</button>
             ))}
           </div>
+          {view.plan.canApply && <Link to={`/assign/${bm}`} className="btn btn-small btn-ghost">Assign for the month</Link>}
           <Link to="/plan" className="btn btn-small btn-ghost">{view.plan.total > 0 ? 'Monthly Plan' : 'Set up Monthly Plan'}</Link>
           <label className="check-inline">
             <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> Show hidden
@@ -479,7 +478,6 @@ export default function BudgetPage() {
       )}
 
       {editGroup && <GroupEditor group={editGroup} onClose={() => setEditGroup(null)} />}
-      {applyPlan && <ApplyPlanModal month={bm} again={false} onClose={() => setApplyPlan(false)} />}
     </div>
   );
 }

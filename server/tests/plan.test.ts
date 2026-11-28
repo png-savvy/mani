@@ -157,7 +157,7 @@ test('percent of income: follows the income and counts toward the limit', () => 
 });
 
 test('skip marks a month done without assigning anything', () => {
-  const m = addMonths(M1, 5);
+  const m = addMonths(M1, 17);
   skipPlan(m);
   assert.ok(planStatus(m).appliedAt);
   assert.equal(assigned('Groceries', m), 0);
@@ -213,4 +213,31 @@ test('insights add up', () => {
   assert.ok(g.carry !== 0, 'earlier months carry into this one');
   assert.equal(g.left, g.funded - g.spent);
   assert.equal(g.used, Math.round((5000 / g.funded) * 1000) / 10);
+});
+
+test('reviewed amounts are assigned exactly for that month and leave the saved plan alone', () => {
+  const m = addMonths(M1, 30);
+  const before = JSON.stringify(getPlan());
+  const g = catId('Groceries');
+  const e = catId('Electric');
+  const w = catId('Water');
+  db.prepare(`INSERT INTO budget_amounts (category_id, month, assigned) VALUES (?, ?, ?)`).run(e, m, 9000);
+
+  assert.throws(() => applyPlan(m, false, { [g]: -1 }), (x) => status(x) === 400);
+  assert.throws(() => applyPlan(m, false, { 999999: 100 }), (x) => status(x) === 400);
+  assert.throws(() => applyPlan(m, false, [1, 2]), (x) => status(x) === 400);
+  assert.equal(assigned('Groceries', m), 0, 'a rejected request assigns nothing');
+  assert.equal(planStatus(m).appliedAt, null);
+
+  // More than the plan for one, less than what is there for another, and money for one that is not in the plan.
+  const r = applyPlan(m, false, { [g]: 70000, [e]: 4000, [w]: 2500 });
+  assert.deepEqual(r, { changed: 3, added: 70000 - 5000 + 2500 });
+  assert.equal(assigned('Groceries', m), 70000);
+  assert.equal(assigned('Electric', m), 4000);
+  assert.equal(assigned('Water', m), 2500);
+  assert.ok(planStatus(m).appliedAt, 'the month counts as assigned');
+  assert.throws(() => applyPlan(m, false, { [g]: 1 }), (x) => status(x) === 409);
+
+  assert.equal(JSON.stringify(getPlan()), before, 'the saved monthly plan is unchanged');
+  assert.equal(assigned('Groceries', addMonths(m, 1)), 0, 'other months untouched');
 });

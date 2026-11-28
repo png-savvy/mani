@@ -164,26 +164,55 @@ export function planPreview(month: Month) {
   };
 }
 
-/** Assigns the plan for `month`. Refuses if it was already applied unless `again` is set. */
-export function applyPlan(month: Month, again = false) {
+/**
+ * Assigns the plan for `month`. Refuses if it was already applied unless `again` is set.
+ *
+ * With `amounts` (category id → cents), those exact amounts become each listed category's Assigned for this month
+ * only: the reviewed-and-edited version of the plan. The saved plan itself is never changed by this.
+ */
+export function applyPlan(month: Month, again = false, amounts?: unknown) {
   if (month < currentMonth()) throw new HttpError(400, 'The monthly plan can only be assigned to this month or a future month');
   return db.transaction(() => {
     if (appliedAt(month) && !again) throw new HttpError(409, 'The monthly plan was already assigned for this month');
-    const preview = planPreview(month);
-    if (preview.rows.length === 0) throw new HttpError(400, 'Your monthly plan is empty. Add amounts first.');
     const up = db.prepare(
       `INSERT INTO budget_amounts (category_id, month, assigned) VALUES (?, ?, ?) ON CONFLICT(category_id, month) DO UPDATE SET assigned = excluded.assigned`,
     );
+    const mark = () =>
+      db
+        .prepare(`INSERT INTO plan_applied (month, applied_at) VALUES (?, datetime('now')) ON CONFLICT(month) DO UPDATE SET applied_at = excluded.applied_at`)
+        .run(month);
     let changed = 0;
+    let added = 0;
+
+    if (amounts !== undefined) {
+      if (typeof amounts !== 'object' || amounts === null || Array.isArray(amounts)) throw new HttpError(400, 'Invalid amounts');
+      const allowed = new Set(planCategories().map((c) => c.id));
+      const cur = compute(month).state.get(month) ?? new Map();
+      for (const [key, raw] of Object.entries(amounts as Record<string, unknown>)) {
+        const id = Number(key);
+        if (!allowed.has(id)) throw new HttpError(400, 'One of the categories no longer exists or is hidden. Reload and try again.');
+        const amt = Number(raw);
+        if (!Number.isInteger(amt) || amt < 0 || amt > MAX) throw new HttpError(400, 'Amounts must be zero or more');
+        const current = (cur.get(id) ?? emptyState()).assigned;
+        if (amt !== current) {
+          up.run(id, month, amt);
+          changed++;
+          added += amt - current;
+        }
+      }
+      mark();
+      return { changed, added };
+    }
+
+    const preview = planPreview(month);
+    if (preview.rows.length === 0) throw new HttpError(400, 'Your monthly plan is empty. Add amounts first.');
     for (const r of preview.rows) {
       if (r.next !== r.current) {
         up.run(r.categoryId, month, r.next);
         changed++;
       }
     }
-    db.prepare(
-      `INSERT INTO plan_applied (month, applied_at) VALUES (?, datetime('now')) ON CONFLICT(month) DO UPDATE SET applied_at = excluded.applied_at`,
-    ).run(month);
+    mark();
     return { changed, added: preview.addedTotal };
   })();
 }

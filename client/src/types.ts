@@ -161,13 +161,6 @@ export interface BudgetMonth {
   plan: { income: number; total: number; categories: number; appliedAt: string | null; canApply: boolean };
 }
 
-export interface PlanPreview {
-  month: string;
-  rows: { categoryId: number; name: string; groupName: string; plan: number; percent: number | null; current: number; next: number }[];
-  planTotal: number;
-  addedTotal: number;
-  appliedAt: string | null;
-}
 
 export interface Scheduled {
   id: number;

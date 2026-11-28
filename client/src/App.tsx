@@ -9,6 +9,7 @@ import SettingsPage from './components/SettingsPage';
 import PayeesPage from './components/PayeesPage';
 import ScheduledPage from './components/ScheduledPage';
 import PlanPage from './components/PlanPage';
+import AssignPage from './components/AssignPage';
 import PlaidOAuthReturn from './components/PlaidOAuthReturn';
 import AuthScreen from './components/AuthScreen';
 import MobileNav from './components/MobileNav';
@@ -47,6 +48,8 @@ export default function App() {
             <Route path="/payees" element={<PayeesPage />} />
             <Route path="/scheduled" element={<ScheduledPage />} />
             <Route path="/plan" element={<PlanPage />} />
+            <Route path="/assign" element={<AssignPage />} />
+            <Route path="/assign/:month" element={<AssignPage />} />
             <Route path="/oauth-return" element={<PlaidOAuthReturn />} />
             <Route path="*" element={<Navigate to="/budget" replace />} />
           </Routes>

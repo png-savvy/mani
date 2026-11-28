@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useApp } from '../store';
 import { fmtDateTime, fmtMonth, money } from '../format';
-import { Modal, MoneyField } from './ui';
-import type { BudgetMonth, PlanPreview } from '../types';
+import { MoneyField } from './ui';
+import type { BudgetMonth } from '../types';
 import { currentMonth } from '../../../shared/util';
 
 interface Plan {
@@ -68,7 +68,6 @@ export default function PlanPage() {
   const [amounts, setAmounts] = useState<Record<number, number>>({});
   const [percents, setPercents] = useState<Record<number, number>>({});
   const [status, setStatus] = useState<BudgetMonth['plan'] | null>(null);
-  const [applying, setApplying] = useState(false);
   const [saving, setSaving] = useState(false);
   const month = currentMonth();
   // Latest values, so Save always sends what's on screen even if a field commits on the same tap.
@@ -169,8 +168,8 @@ export default function PlanPage() {
       </header>
 
       <p className="muted plan-intro">
-        Set how much each category gets every month. At the start of each month, the Budget page shows a button that assigns all of it in one
-        click. Your plan can add up to your monthly income, which you enter below. Ready to Assign isn't used.
+        Set how much each category gets every month. At the start of each month, the Budget page offers to assign it: you get to
+        review and adjust the amounts for that month first, and those adjustments never change this plan. Your plan can add up to your monthly income, which you enter below. Ready to Assign isn't used.
       </p>
 
       {status && status.total > 0 && (
@@ -178,14 +177,12 @@ export default function PlanPage() {
           {status.appliedAt ? (
             <>
               Assigned for {fmtMonth(month)} on {fmtDateTime(status.appliedAt)}.{' '}
-              <button className="linklike" onClick={() => setApplying(true)} disabled={dirty}>Assign again</button>
-              {dirty && <span className="muted"> (save your changes first)</span>}
+              {dirty ? <span className="muted">Save your changes to assign again.</span> : <Link to={`/assign/${month}`}>Review & assign again</Link>}
             </>
           ) : (
             <>
               Not assigned yet for {fmtMonth(month)}.{' '}
-              <button className="linklike" onClick={() => setApplying(true)} disabled={dirty}>Assign now</button>
-              {dirty && <span className="muted"> (save your changes first)</span>}
+              {dirty ? <span className="muted">Save your changes to assign it.</span> : <Link to={`/assign/${month}`}>Review & assign</Link>}
             </>
           )}
         </div>
@@ -252,96 +249,6 @@ export default function PlanPage() {
         </button>
       </div>
 
-      {applying && <ApplyPlanModal month={month} again={!!status?.appliedAt} onClose={() => setApplying(false)} />}
     </div>
-  );
-}
-
-/** Shows exactly what will change, then assigns the plan for `month`. */
-export function ApplyPlanModal({ month, again, onClose }: { month: string; again: boolean; onClose: () => void }) {
-  const { run, toast } = useApp();
-  const [preview, setPreview] = useState<PlanPreview | null>(null);
-  const [busy, setBusy] = useState(false);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-
-  useEffect(() => {
-    api
-      .get<PlanPreview>(`/plan/preview/${month}`)
-      .then(setPreview)
-      .catch((e) => {
-        toast(e.message, 'error');
-        closeRef.current();
-      });
-  }, [month, toast]);
-
-  const apply = async () => {
-    setBusy(true);
-    const r = await run(() => api.post<{ changed: number; added: number }>(`/plan/apply/${month}`, { again }));
-    setBusy(false);
-    if (r) {
-      toast(`Assigned ${money(r.added)} to ${r.changed} categor${r.changed === 1 ? 'y' : 'ies'}`, 'success');
-      onClose();
-    }
-  };
-
-  const unchanged = preview ? preview.rows.filter((r) => r.next === r.current).length : 0;
-
-  return (
-    <Modal
-      title={`Assign monthly plan · ${fmtMonth(month)}`}
-      onClose={onClose}
-      footer={
-        <>
-          <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={!preview || busy} onClick={apply}>
-            {busy ? 'Assigning…' : preview && preview.addedTotal > 0 ? `Assign ${money(preview.addedTotal)}` : 'Mark as done'}
-          </button>
-        </>
-      }
-    >
-      {!preview ? (
-        <div className="spinner" />
-      ) : (
-        <>
-          <p className="small">
-            Each category's Assigned for {fmtMonth(month)} goes up to its plan amount. Anything you've already assigned is kept, and nothing is
-            lowered.
-          </p>
-          <table className="simple-table plan-preview">
-            <thead>
-              <tr>
-                <th>Category</th>
-                <th className="num">Assigned now</th>
-                <th className="num">After</th>
-              </tr>
-            </thead>
-            <tbody>
-              {preview.rows.map((r) => (
-                <tr key={r.categoryId} className={r.next === r.current ? 'muted' : ''}>
-                  <td>
-                    {r.name}
-                    {r.percent !== null && <span className="muted"> ({fmtPercent(r.percent)}% of income)</span>}
-                  </td>
-                  <td className="num">{money(r.current)}</td>
-                  <td className="num">{r.next === r.current ? 'no change' : <b>{money(r.next)}</b>}</td>
-                </tr>
-              ))}
-              <tr className="total">
-                <td>Total added</td>
-                <td />
-                <td className="num"><b>{money(preview.addedTotal)}</b></td>
-              </tr>
-            </tbody>
-          </table>
-          {unchanged > 0 && (
-            <p className="muted small">
-              {unchanged} categor{unchanged === 1 ? 'y is' : 'ies are'} already at or above the plan amount, so {unchanged === 1 ? 'it stays' : 'they stay'} as
-              {unchanged === 1 ? ' it is' : ' they are'}.
-            </p>
-          )}
-        </>
-      )}
-    </Modal>
   );
 }

@@ -2572,8 +2572,18 @@ details.help summary {
   color: var(--neg);
   font-weight: 700;
 }
-.plan-preview tr.muted td {
-  color: var(--muted);
+.assign-sub {
+  white-space: normal;
+}
+.assign-row.is-edited .money-input {
+  border-color: var(--primary);
+  font-weight: 650;
+}
+.assign-up {
+  color: var(--pos);
+}
+.assign-down {
+  color: var(--neg);
 }
 @media (max-width: 760px) {
   .plan-income {

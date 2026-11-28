@@ -530,7 +530,7 @@ api.get('/plan', h(() => getPlan()));
 api.put('/plan', h((req) => savePlan({ income: req.body?.income, amounts: req.body?.amounts, percents: req.body?.percents })));
 api.post('/plan/skip/:month', h((req) => skipPlan(month(req.params.month))));
 api.get('/plan/preview/:month', h((req) => planPreview(month(req.params.month))));
-api.post('/plan/apply/:month', h((req) => applyPlan(month(req.params.month), req.body?.again === true)));
+api.post('/plan/apply/:month', h((req) => applyPlan(month(req.params.month), req.body?.again === true, req.body?.amounts)));
 
 function setAssigned(categoryId: number, m: Month, amount: number) {
   const cat = db.prepare(`SELECT kind FROM categories WHERE id = ?`).get(categoryId) as { kind: string } | undefined;
