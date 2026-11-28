@@ -42,7 +42,7 @@ if (cmd === 'disable-2fa') {
     console.error("Passwords didn't match. Nothing changed.");
     process.exit(1);
   }
-  setPassword(pw);
+  await setPassword(pw);
   db.prepare(`DELETE FROM sessions`).run();
   console.log('Password changed and all devices signed out.');
 } else {

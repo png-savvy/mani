@@ -245,7 +245,9 @@ export async function simplefinClaim(setupToken: string): Promise<number> {
   } catch {
     throw new HttpError(400, 'That does not look like a SimpleFIN Setup Token. Copy the whole token from bridge.simplefin.org.');
   }
-  const res = await fetch(claimUrl, { method: 'POST', headers: { 'Content-Length': '0' } });
+  const res = await fetch(claimUrl, { method: 'POST', headers: { 'Content-Length': '0' }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }).catch(() => {
+    throw new HttpError(502, 'Could not reach SimpleFIN. Check your connection and try again; if it keeps failing, create a new Setup Token.');
+  });
   if (res.status === 403) {
     throw new HttpError(
       400,
@@ -255,7 +257,8 @@ export async function simplefinClaim(setupToken: string): Promise<number> {
   if (!res.ok) throw new HttpError(502, `SimpleFIN claim failed (HTTP ${res.status})`);
   const accessUrl = (await res.text()).trim();
   try {
-    new URL(accessUrl);
+    // Bank data must only ever travel encrypted.
+    if (new URL(accessUrl).protocol !== 'https:') throw new Error('not https');
   } catch {
     throw new HttpError(502, 'SimpleFIN returned an invalid access URL');
   }

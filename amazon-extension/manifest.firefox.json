@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Mani Amazon",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Sends your Amazon order details to your own Mani budget, so Amazon charges show what you bought.",
   "browser_specific_settings": {
     "gecko": {
@@ -18,6 +18,7 @@
   "permissions": [
     "alarms",
     "storage",
+    "tabHide",
     "https://www.amazon.com/*",
     "http://localhost/*",
     "http://127.0.0.1/*",

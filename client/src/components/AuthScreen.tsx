@@ -10,6 +10,7 @@ export default function AuthScreen({ setUp, onDone }: { setUp: boolean; onDone: 
   const [busy, setBusy] = useState(false);
   const [needsCode, setNeedsCode] = useState(false);
   const [code, setCode] = useState('');
+  const [setupCode, setSetupCode] = useState('');
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -31,7 +32,7 @@ export default function AuthScreen({ setUp, onDone }: { setUp: boolean; onDone: 
             `You signed in with a recovery code. It can't be used again — ${r.recoveryCodesLeft} left. You can make new ones in Settings → Security.`,
           );
         }
-      } else await api.post('/auth/setup', { password, budgetName, currency });
+      } else await api.post('/auth/setup', { password, budgetName, currency, setupCode });
       onDone();
     } catch (err) {
       setError((err as Error).message);
@@ -78,6 +79,13 @@ export default function AuthScreen({ setUp, onDone }: { setUp: boolean; onDone: 
             <h1>Create your budget</h1>
             <p className="muted">This is a private, single-user app. Choose a password to protect your financial data.</p>
             <label>
+              Setup code
+              <input autoFocus value={setupCode} onChange={(e) => setSetupCode(e.target.value)} placeholder="ABCD-EFGH-JKLM" autoComplete="off" autoCapitalize="characters" spellCheck={false} />
+            </label>
+            <p className="muted small">
+              Shown in the window where Mani started (or in its log), and saved in <code>data/setup-code.txt</code>. It proves this is your server.
+            </p>
+            <label>
               Budget name
               <input value={budgetName} onChange={(e) => setBudgetName(e.target.value)} />
             </label>
@@ -91,7 +99,7 @@ export default function AuthScreen({ setUp, onDone }: { setUp: boolean; onDone: 
             </label>
             <label>
               Password (8+ characters)
-              <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
             </label>
             <label>
               Confirm password

@@ -25,6 +25,7 @@ A self-hosted envelope (zero-based) budgeting app: give every dollar a job, roll
 - [Notifications for new transactions](#notifications-for-new-transactions)
 - [Amazon purchases: the browser extension](#amazon-purchases-the-browser-extension)
 - [Two-step login](#two-step-login)
+- [Putting it on the public internet](#putting-it-on-the-public-internet)
 - [Configuration reference](#configuration-reference-env)
 - [Limitations](#limitations)
 - [Project layout](#project-layout)
@@ -107,6 +108,8 @@ If `npm install` fails while building `better-sqlite3`, you're probably on a ver
 ### First visit
 
 Open **http://localhost:3000**. The first visit asks you to name the budget and set a password.
+
+It also asks for a **setup code**, so that a stranger who finds the address before you do can't claim the app. The code is printed in the window where Mani started (with Docker: `docker compose logs mani`) and saved in `data/setup-code.txt`. It is needed once and is deleted when your password is created.
 
 To work on the code with hot reload, run `npm run dev` and open http://localhost:5173. Run `npm test` for the budget-math test suite.
 
@@ -301,8 +304,11 @@ If you'd rather use **Docker Desktop**, run this from the `mani` folder:
 
 ```bash
 cp .env.example .env
+mkdir -p data
 docker compose up -d --build
 ```
+
+The app runs inside the container as an ordinary user, not as root. On Linux, if the `data` folder was made by an older version (or by Docker itself) it belongs to root and the app can't write to it; fix that once with `sudo chown -R 1000:1000 data`.
 
 The container restarts on its own (`restart: unless-stopped`). Turn on *Start Docker Desktop when you sign in* in Docker Desktop's settings. Your data is kept in `./data`. The app is only reachable from the computer itself, at http://localhost:3000. To reach it from your phone, use `tailscale serve --bg 3000`.
 
@@ -312,7 +318,9 @@ If you already run the app inside WSL, `deploy/start-mani.sh` starts Mani and re
 
 ```powershell
 $action = New-ScheduledTaskAction -Execute "C:\Windows\System32\wsl.exe" -Argument "-d <distro> -u <user> -- bash /home/<user>/mani/deploy/start-mani.sh"
-$trigger = New-ScheduledTaskTrigger -AtStartup
+# Start at boot, and check again every 5 minutes: WSL itself sometimes restarts (updates, `wsl --shutdown`, sleep),
+# which stops Mani without restarting Windows. If Mani is still running, the extra checks do nothing.
+$trigger = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 5)))
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U -RunLevel Limited
 Register-ScheduledTask -TaskName "Mani budget" -Action $action -Trigger $trigger -Settings $settings -Principal $principal
@@ -352,7 +360,7 @@ Then add HTTPS:
 The compose file binds the app to `127.0.0.1` only, so the only way in from outside is through Caddy.
 
 Alternatives:
-- **Cloudflare Tunnel** gives you HTTPS without opening any ports.
+- **Cloudflare Tunnel** gives you HTTPS without opening any ports. See [Putting it on the public internet](#putting-it-on-the-public-internet) first.
 - **Fly.io** or **Railway** work too: mount a persistent volume at `/data`.
 
 ### Backups
@@ -362,6 +370,8 @@ Use **Settings → Download full backup**, or copy the `data/` folder. Keep thes
 - `data/secret.key`: needed to decrypt the bank links
 
 If you lose the key, your budget data is fine; you only need to re-link your banks.
+
+A copy of the whole `data` folder holds both the encrypted bank links and the key that opens them, so treat it like a password file. If your backups go somewhere you trust less (a cloud drive, say), keep the key out of that folder: set `ENCRYPTION_KEY_FILE` in `.env` to a path elsewhere and move `secret.key` there, or set `ENCRYPTION_KEY` and store that value in a password manager. **Settings → Download full backup** never includes the key.
 
 ### Updating
 
@@ -424,7 +434,7 @@ Banks only report "Amazon" and an amount. The **Mani Amazon** extension (in `ama
 
 - It only syncs while that browser is open and signed in to Amazon. It catches up the next time the browser runs; nothing is lost, only delayed.
 - To look less like a robot to Amazon, it reads slowly and stops as soon as it reaches orders Mani already has. Once a week it re-reads the whole look-back period (60 days by default) in case something was missed.
-- In Firefox, it reads older pages by briefly opening an Amazon tab in the background and closing it again. Chrome reads the first page of charges only, and fills in older ones from your order list as estimates.
+- In Firefox, it reads older pages in a hidden Amazon tab that it opens and closes by itself, so nothing appears in your tab bar. The first time, Firefox shows a one-time notice that the extension is hiding a tab; choose to keep it. Chrome reads the first page of charges only, and fills in older ones from your order list as estimates.
 - Amazon changes its pages from time to time. If reading stops working, **Settings → Amazon** shows the last error.
 - Only amazon.com (US) is supported.
 - To disconnect, revoke the token in **Settings → Amazon** and remove the extension.
@@ -442,6 +452,26 @@ npm run auth -- disable-2fa
 npm run auth -- reset-password
 ```
 
+## Putting it on the public internet
+
+Tailscale Serve keeps the app private to your own devices. Tailscale Funnel, a Cloudflare Tunnel without Cloudflare Access, or a VPS with a domain all make the login page reachable by anyone, so your password is the only lock. Before you do that:
+
+1. **Use a long, unique password**, such as four or five random words. Nothing else matters as much.
+2. **Turn on [two-step login](#two-step-login).**
+3. **Create your password before exposing the address.** A fresh install can only be claimed with the setup code, but there is no reason to leave it waiting.
+4. **Point the tunnel at Mani on this computer** (`http://localhost:3000`) and keep `HOST=127.0.0.1`, so the tunnel is the only way in.
+
+What Mani does to hold up against strangers:
+
+- Password checks happen one at a time for everyone, with a pause of up to 5 seconds once wrong guesses start arriving. Guessing from thousands of addresses at once is no faster than guessing from one: about 17,000 tries a day at most, which a long password shrugs off.
+- An address with 10 wrong passwords is refused for 15 minutes.
+- Five wrong two-step codes lock code entry for 15 minutes, then 30, then an hour, doubling up to a day. The count is kept in the database, so a restart doesn't clear it.
+- Before sign-in the server reads at most a few kilobytes per request.
+
+Two things to know. While someone is hammering the login page, your own sign-in can take up to a minute or be asked to try again; devices that are already signed in aren't affected. And if someone who knows your password locks the code entry, you can end the lock from the server with `npm run auth -- disable-2fa`, then change your password.
+
+With Cloudflare, adding a free **Cloudflare Access** rule in front (sign-in by email code) stops strangers from reaching the login page at all, and is worth the five minutes. The Amazon extension then needs a bypass rule for `/api/integrations/amazon/*` (it signs in with its own token).
+
 ## Configuration reference (`.env`)
 
 | Variable | Default | Purpose |
@@ -451,6 +481,8 @@ npm run auth -- reset-password
 | `TZ` | system | Your time zone, used for "today" and scheduled transactions |
 | `SYNC_INTERVAL_HOURS` | `6` | Hours between automatic bank syncs (`0` = off; also settable in Settings) |
 | `ENCRYPTION_KEY` | auto | Encrypts bank tokens. If unset, a key is generated in `data/secret.key` |
+| `ENCRYPTION_KEY_FILE` | `data/secret.key` | Keep the generated key somewhere other than the data folder |
+| `SETUP_CODE` | auto | Choose the first-run setup code yourself instead of reading it from the log |
 | `TRUST_PROXY` | `loopback` | Set to `1` behind a reverse proxy on another host or in Docker |
 | `PLAID_CLIENT_ID`, `PLAID_SECRET` | — | Plaid keys |
 | `PLAID_ENV` | `sandbox` | `sandbox` or `production` |

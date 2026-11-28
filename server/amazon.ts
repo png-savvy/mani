@@ -281,11 +281,12 @@ export function amazonStatus() {
 // ---------------------------------------------------------------- the extension's API (token auth, not your login)
 
 export const amazonRouter = express.Router();
-amazonRouter.use(express.json({ limit: '5mb' }));
 amazonRouter.use((req, res, next) => {
   if (!tokenOk(req)) return res.status(401).json({ error: 'Invalid or missing Mani Amazon token. Create one in Mani → Settings → Amazon.' });
   next();
 });
+// Read the body only after the token check, so strangers can't make the server parse megabytes of JSON.
+amazonRouter.use(express.json({ limit: '5mb' }));
 const wrap = (fn: (req: Request) => unknown) => (req: Request, res: Response, next: NextFunction) => {
   try {
     res.json(fn(req) ?? { ok: true });
@@ -311,6 +312,7 @@ amazonRouter.post(
 amazonRouter.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
   if ((err as { type?: string })?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON' });
+  if ((err as { type?: string })?.type === 'entity.too.large') return res.status(413).json({ error: 'That is too much data to send at once.' });
   console.error(err);
   res.status(500).json({ error: 'Something went wrong on the server. Check the server logs.' });
 });

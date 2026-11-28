@@ -115,16 +115,53 @@ export function regenerateRecoveryCodes(): string[] {
 }
 
 export function disableTwoFactor() {
-  db.prepare(`DELETE FROM settings WHERE key IN ('totp_secret','totp_pending','totp_last_counter','totp_recovery')`).run();
+  db.prepare(`DELETE FROM settings WHERE key IN ('totp_secret','totp_pending','totp_last_counter','totp_recovery','totp_fail_state')`).run();
 }
 
-// Guess limiting for codes across all IPs: a 6-digit code must never be brute-forced from many addresses.
-let globalFailures: number[] = [];
+// Guess limiting for codes, across all addresses: a 6-digit code must never be brute-forced. The record is kept in the
+// database, so restarting the app doesn't hand out a fresh set of guesses, and each lockout is twice as long as the one
+// before (15 minutes, 30, an hour … up to a day) until a correct code is entered.
+const CODE_TRIES = 5;
+const CODE_WINDOW_MS = 15 * 60000;
+const CODE_LOCK_MS = 15 * 60000;
+const CODE_LOCK_MAX_MS = 24 * 3600000;
+
+type FailState = { fails: number[]; lockUntil: number; strikes: number };
+
+function failState(): FailState {
+  try {
+    const s = JSON.parse(getSetting('totp_fail_state') || '{}') as Partial<FailState>;
+    return {
+      fails: Array.isArray(s.fails) ? s.fails.filter((t) => typeof t === 'number') : [],
+      lockUntil: Number(s.lockUntil) || 0,
+      strikes: Number(s.strikes) || 0,
+    };
+  } catch {
+    return { fails: [], lockUntil: 0, strikes: 0 };
+  }
+}
+
+function recordCodeFailure() {
+  const now = Date.now();
+  const s = failState();
+  s.fails = s.fails.filter((t) => t > now - CODE_WINDOW_MS);
+  s.fails.push(now);
+  if (s.fails.length >= CODE_TRIES) {
+    s.lockUntil = now + Math.min(CODE_LOCK_MAX_MS, CODE_LOCK_MS * 2 ** s.strikes);
+    s.strikes++;
+    s.fails = [];
+  }
+  setSetting('totp_fail_state', JSON.stringify(s));
+}
+
+/** Minutes until codes are accepted again, or 0 when they are accepted now. */
+export function codeLockMinutes(): number {
+  const left = failState().lockUntil - Date.now();
+  return left > 0 ? Math.ceil(left / 60000) : 0;
+}
 
 export function codeAttemptsBlocked(): boolean {
-  const cutoff = Date.now() - 15 * 60000;
-  globalFailures = globalFailures.filter((t) => t > cutoff);
-  return globalFailures.length >= 20;
+  return codeLockMinutes() > 0;
 }
 
 /**
@@ -134,12 +171,16 @@ export function codeAttemptsBlocked(): boolean {
 export function verifySecondFactor(input: string): { ok: boolean; usedRecovery?: boolean } {
   const secretEnc = getSetting('totp_secret');
   if (!secretEnc) return { ok: true };
+  // While locked out nothing is checked at all, so a lockout can't be used for more guesses.
+  if (codeAttemptsBlocked()) return { ok: false };
+  const clearFailures = () => db.prepare(`DELETE FROM settings WHERE key = 'totp_fail_state'`).run();
   const code = input.trim();
   if (/^\d{6}$/.test(code.replace(/\s/g, ''))) {
     const c = matchCounter(decrypt(secretEnc), code.replace(/\s/g, ''));
     const last = Number(getSetting('totp_last_counter') ?? -1);
     if (c !== null && c > last) {
       setSetting('totp_last_counter', String(c));
+      clearFailures();
       return { ok: true };
     }
   } else if (code) {
@@ -149,9 +190,10 @@ export function verifySecondFactor(input: string): { ok: boolean; usedRecovery?:
     if (i >= 0) {
       list.splice(i, 1);
       setSetting('totp_recovery', JSON.stringify(list));
+      clearFailures();
       return { ok: true, usedRecovery: true };
     }
   }
-  globalFailures.push(Date.now());
+  recordCodeFailure();
   return { ok: false };
 }

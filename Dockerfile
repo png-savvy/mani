@@ -14,6 +14,9 @@ COPY --from=build /app/dist ./dist
 COPY --from=build /app/server ./server
 COPY --from=build /app/shared ./shared
 COPY --from=build /app/package.json ./
+# Run as the unprivileged "node" user, not root.
+RUN mkdir -p /data && chown node:node /data
+USER node
 VOLUME /data
 EXPOSE 3000
 CMD ["node_modules/.bin/tsx", "server/index.ts"]

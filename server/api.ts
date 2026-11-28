@@ -5,24 +5,26 @@ import os from 'node:os';
 import path from 'node:path';
 import { db, getSetting, setSetting, getAccount, payeeIdByName, rtaCategoryId } from './db.ts';
 import {
+  LoginBusyError,
   MAX_PASSWORD_LENGTH,
+  checkLoginPassword,
   clearLoginFailures,
   createSession,
   destroySession,
   isAuthed,
   isSetUp,
   loginAllowed,
-  loginThrottleMs,
   recordLoginFailure,
   requireAuth,
   revokeOtherSessions,
   setPassword,
+  setupCodeMatches,
   verifyPassword,
 } from './security.ts';
 import QRCode from 'qrcode';
 import {
   beginSetup,
-  codeAttemptsBlocked,
+  codeLockMinutes,
   confirmSetup,
   disableTwoFactor,
   recoveryCodesLeft,
@@ -92,16 +94,35 @@ function month(v: unknown): Month {
 
 // ---------------------------------------------------------------- auth
 
+// Request bodies are read in three sizes. Before sign-in only a few kilobytes are accepted (a password and a code),
+// so strangers can't make the server read megabytes of JSON. Larger bodies are read further down, after the sign-in check.
+api.use('/auth', express.json({ limit: '8kb' }));
+
 api.get('/auth/status', h((req) => ({ setUp: isSetUp(), authed: isAuthed(req) })));
 
+const codeLockedMessage = () => {
+  const m = codeLockMinutes();
+  return `Too many incorrect codes. Try again in ${m >= 120 ? `${Math.ceil(m / 60)} hours` : `${m} minute${m === 1 ? '' : 's'}`}.`;
+};
+
+let settingUp = false;
 api.post(
   '/auth/setup',
-  h((req, res) => {
-    if (isSetUp()) throw new HttpError(400, 'Already set up');
+  h(async (req, res) => {
+    if (isSetUp() || settingUp) throw new HttpError(400, 'Already set up');
+    // Proves the person creating the password can see the server (its log or data folder), not just reach its address.
+    if (!setupCodeMatches(String(req.body?.setupCode ?? '').slice(0, 100))) {
+      throw new HttpError(403, 'That setup code is not right. It is printed in the window where Mani started, and saved in data/setup-code.txt.');
+    }
     const pw = String(req.body?.password ?? '');
     if (pw.length < 8) throw new HttpError(400, 'Use a password of at least 8 characters');
     if (pw.length > MAX_PASSWORD_LENGTH) throw new HttpError(400, 'That password is too long');
-    setPassword(pw);
+    settingUp = true;
+    try {
+      await setPassword(pw);
+    } finally {
+      settingUp = false;
+    }
     if (req.body?.budgetName) setSetting('budget_name', String(req.body.budgetName).slice(0, 100));
     if (req.body?.currency) setSetting('currency', String(req.body.currency).slice(0, 3).toUpperCase());
     createSession(req, res);
@@ -113,12 +134,13 @@ api.post(
   h(async (req, res) => {
     const ip = req.ip || 'unknown';
     if (!loginAllowed(ip)) throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.');
-    // Global slow-down that spoofing a client IP can't sidestep. Applied before the password is
-    // even checked, so repeated guessing gets progressively (and genuinely) slower.
-    const delay = loginThrottleMs();
-    if (delay) await new Promise((r) => setTimeout(r, delay));
-    const stored = getSetting('password_hash');
-    if (!stored || !verifyPassword(String(req.body?.password ?? ''), stored)) {
+    // Password checks wait in a single line shared by everyone, each one after the current slow-down, so neither
+    // rotating addresses nor sending many requests at once makes guessing any faster.
+    const ok = await checkLoginPassword(String(req.body?.password ?? '')).catch((e) => {
+      if (e instanceof LoginBusyError) throw new HttpError(429, 'Mani is busy checking other sign-in attempts. Try again in a minute.');
+      throw e;
+    });
+    if (!ok) {
       recordLoginFailure(ip);
       throw new HttpError(401, 'Incorrect password');
     }
@@ -127,7 +149,7 @@ api.post(
       const code = String(req.body?.code ?? '').trim();
       // Password was right; ask for the authenticator code (nothing is unlocked yet).
       if (!code) return { needsCode: true };
-      if (codeAttemptsBlocked()) throw new HttpError(429, 'Too many incorrect codes. Try again in 15 minutes.');
+      if (codeLockMinutes()) throw new HttpError(429, codeLockedMessage());
       const r = verifySecondFactor(code);
       if (!r.ok) {
         recordLoginFailure(ip);
@@ -145,10 +167,19 @@ api.post('/auth/logout', h((req, res) => destroySession(req, res)));
 
 api.use(requireAuth);
 
+// Signed in from here on. Only importing a bank file needs room for a large body.
+api.use(/^\/accounts\/\d+\/import-file$/, express.json({ limit: '15mb' }));
+api.use(express.json({ limit: '1mb' }));
+
 // ---- two-step login (authenticator app) ----
 
-function requirePassword(req: Request) {
-  if (!verifyPassword(String(req.body?.password ?? ''), getSetting('password_hash')!)) throw new HttpError(400, 'Password is incorrect');
+async function requirePassword(req: Request) {
+  if (!(await verifyPassword(String(req.body?.password ?? ''), getSetting('password_hash')!))) throw new HttpError(400, 'Password is incorrect');
+}
+
+function requireCode(req: Request) {
+  if (codeLockMinutes()) throw new HttpError(429, codeLockedMessage());
+  if (!verifySecondFactor(String(req.body?.code ?? '')).ok) throw new HttpError(400, 'Incorrect code');
 }
 
 api.get('/auth/2fa', h(() => ({ enabled: twoFactorEnabled(), recoveryCodesLeft: recoveryCodesLeft() })));
@@ -156,7 +187,7 @@ api.get('/auth/2fa', h(() => ({ enabled: twoFactorEnabled(), recoveryCodesLeft: 
 api.post(
   '/auth/2fa/setup',
   h(async (req) => {
-    requirePassword(req);
+    await requirePassword(req);
     if (twoFactorEnabled()) throw new HttpError(400, 'Two-step login is already on');
     const { secret, uri } = beginSetup();
     return { secret, uri, qr: await QRCode.toDataURL(uri, { margin: 1, width: 240 }) };
@@ -175,31 +206,31 @@ api.post(
 
 api.post(
   '/auth/2fa/disable',
-  h((req) => {
-    requirePassword(req);
-    if (!verifySecondFactor(String(req.body?.code ?? '')).ok) throw new HttpError(400, 'Incorrect code');
+  h(async (req) => {
+    await requirePassword(req);
+    requireCode(req);
     disableTwoFactor();
   }),
 );
 
 api.post(
   '/auth/2fa/recovery-codes',
-  h((req) => {
-    requirePassword(req);
-    if (!verifySecondFactor(String(req.body?.code ?? '')).ok) throw new HttpError(400, 'Incorrect code');
+  h(async (req) => {
+    await requirePassword(req);
+    requireCode(req);
     return { recoveryCodes: regenerateRecoveryCodes() };
   }),
 );
 
 api.post(
   '/auth/password',
-  h((req) => {
+  h(async (req) => {
     const stored = getSetting('password_hash')!;
-    if (!verifyPassword(String(req.body?.current ?? ''), stored)) throw new HttpError(400, 'Current password is incorrect');
+    if (!(await verifyPassword(String(req.body?.current ?? ''), stored))) throw new HttpError(400, 'Current password is incorrect');
     const next = String(req.body?.next ?? '');
     if (next.length < 8) throw new HttpError(400, 'Use a password of at least 8 characters');
     if (next.length > MAX_PASSWORD_LENGTH) throw new HttpError(400, 'That password is too long');
-    setPassword(next);
+    await setPassword(next);
     db.prepare(`DELETE FROM sessions`).run();
   }),
 );
@@ -1183,6 +1214,7 @@ api.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
   const e = err as Error & { type?: string };
   if (e?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON' });
+  if (e?.type === 'entity.too.large') return res.status(413).json({ error: 'That is too much data to send at once.' });
   console.error(err);
   res.status(500).json({ error: 'Something went wrong on the server. Check the server logs.' });
 });

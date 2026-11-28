@@ -47,6 +47,9 @@ export function tabOpener(ext) {
     try {
       const loaded = ready();
       tabId = (await ext.tabs.create({ url: url + MARK, active: false })).id;
+      // Firefox can take the tab out of the tab strip altogether, so nothing appears while you're browsing. It keeps
+      // loading as normal and is still closed when reading finishes. Where hiding isn't available it stays a background tab.
+      if (ext.tabs.hide) await ext.tabs.hide(tabId).catch(() => {});
       await loaded;
     } catch (e) {
       await close();

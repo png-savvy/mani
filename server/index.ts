@@ -5,9 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { api } from './api.ts';
 import { amazonRouter } from './amazon.ts';
-import { csrfGuard } from './security.ts';
+import { csrfGuard, setupCode } from './security.ts';
 import { startScheduler } from './scheduler.ts';
-import { DB_PATH } from './db.ts';
+import { DATA_DIR, DB_PATH } from './db.ts';
 import { plaidConfig } from './banks.ts';
 
 const app = express();
@@ -35,6 +35,8 @@ app.use((req, res, next) => {
       "img-src 'self' data: https://*.plaid.com",
       "style-src 'self' 'unsafe-inline'",
       "frame-ancestors 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
     ].join('; '),
   );
   next();
@@ -56,7 +58,8 @@ app.get('/api/version', (_req, res) => {
 
 // The Amazon extension signs in with its own token (Settings → Amazon), not your login.
 app.use('/api/integrations/amazon', amazonRouter);
-app.use('/api', express.json({ limit: '15mb' }), csrfGuard, api);
+// Request bodies are read inside the router: a few kilobytes before sign-in, more only once signed in.
+app.use('/api', csrfGuard, api);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const clientDir = path.resolve(here, '../dist/client');
@@ -84,5 +87,7 @@ app.listen(PORT, HOST, () => {
   const plaid = plaidConfig();
   console.log(`Mani budget server listening on http://${HOST}:${PORT}`);
   console.log(`Database: ${DB_PATH}`);
+  const code = setupCode();
+  if (code) console.log(`\nFirst run: open the app and create your password. Setup code: ${code}  (also saved in ${DATA_DIR}/setup-code.txt)\n`);
   console.log(`Plaid: ${plaid.configured ? `configured (${plaid.env})` : 'not configured'} · SimpleFIN: available`);
 });

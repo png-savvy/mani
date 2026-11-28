@@ -9,8 +9,10 @@ import { DATA_DIR, db, getSetting, setSetting } from './db.ts';
 function loadKey(): Buffer {
   const env = process.env.ENCRYPTION_KEY;
   if (env) return crypto.createHash('sha256').update(env).digest();
-  const file = path.join(DATA_DIR, 'secret.key');
+  // ENCRYPTION_KEY_FILE lets the key live outside the data folder, so a copy of that folder alone can't decrypt bank links.
+  const file = process.env.ENCRYPTION_KEY_FILE ? path.resolve(process.env.ENCRYPTION_KEY_FILE) : path.join(DATA_DIR, 'secret.key');
   if (!fs.existsSync(file)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, crypto.randomBytes(32).toString('base64'), { mode: 0o600 });
   }
   return crypto.createHash('sha256').update(fs.readFileSync(file, 'utf8').trim()).digest();
@@ -38,27 +40,64 @@ const COOKIE = 'mani_sid';
 
 export const MAX_PASSWORD_LENGTH = 1024;
 
-export function hashPassword(password: string): string {
+const scrypt = (password: string, salt: Buffer, len: number) =>
+  new Promise<Buffer>((resolve, reject) => crypto.scrypt(password, salt, len, (err, key) => (err ? reject(err) : resolve(key))));
+
+// Hashing runs off the main thread (crypto.scrypt, not scryptSync), so the app keeps answering while a password is checked.
+export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.randomBytes(16);
-  const hash = crypto.scryptSync(password, salt, 64);
+  const hash = await scrypt(password, salt, 64);
   return `scrypt$${salt.toString('base64')}$${hash.toString('base64')}`;
 }
 
-export function verifyPassword(password: string, stored: string): boolean {
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [scheme, salt, hash] = stored.split('$');
   // No real password is this long; refusing early keeps a huge input from tying up the server.
-  if (scheme !== 'scrypt' || password.length > MAX_PASSWORD_LENGTH) return false;
+  if (scheme !== 'scrypt' || !salt || !hash || password.length > MAX_PASSWORD_LENGTH) return false;
   const expected = Buffer.from(hash, 'base64');
-  const actual = crypto.scryptSync(password, Buffer.from(salt, 'base64'), expected.length);
-  return crypto.timingSafeEqual(expected, actual);
+  const actual = await scrypt(password, Buffer.from(salt, 'base64'), expected.length);
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
 
 export function isSetUp(): boolean {
   return !!getSetting('password_hash');
 }
 
-export function setPassword(password: string) {
-  setSetting('password_hash', hashPassword(password));
+export async function setPassword(password: string) {
+  setSetting('password_hash', await hashPassword(password));
+  // The first-run code has done its job.
+  fs.rmSync(SETUP_CODE_FILE, { force: true });
+}
+
+// ---------- First-run setup code ----------
+//
+// Until a password exists, anyone who can reach the app could claim it. Creating the first password therefore needs a
+// code that only someone with access to the server can see: it is printed in the server log and saved in the data folder.
+
+const SETUP_CODE_FILE = path.join(DATA_DIR, 'setup-code.txt');
+
+/** The code needed to create the first password, or null once the app is set up. */
+export function setupCode(): string | null {
+  if (isSetUp()) return null;
+  if (process.env.SETUP_CODE) return process.env.SETUP_CODE.trim();
+  try {
+    const saved = fs.readFileSync(SETUP_CODE_FILE, 'utf8').trim();
+    if (saved) return saved;
+  } catch {
+    // not created yet
+  }
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no look-alikes (0/O, 1/I)
+  const raw = Array.from(crypto.randomBytes(12), (b) => alphabet[b % 32]).join('');
+  const code = `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8)}`;
+  fs.writeFileSync(SETUP_CODE_FILE, code + '\n', { mode: 0o600 });
+  return code;
+}
+
+export function setupCodeMatches(input: string): boolean {
+  const want = setupCode();
+  if (!want) return false;
+  const norm = (v: string) => crypto.createHash('sha256').update(v.toUpperCase().replace(/[^A-Z0-9]/g, '')).digest();
+  return crypto.timingSafeEqual(norm(input), norm(want));
 }
 
 function parseCookies(header: string | undefined): Record<string, string> {
@@ -66,7 +105,12 @@ function parseCookies(header: string | undefined): Record<string, string> {
   if (!header) return out;
   for (const part of header.split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) continue;
+    try {
+      out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    } catch {
+      // A cookie that isn't valid percent-encoding can't be one of ours; ignore it (the request is then simply not signed in).
+    }
   }
   return out;
 }
@@ -135,6 +179,39 @@ const attempts = new Map<string, { count: number; until: number }>();
 export function loginAllowed(ip: string): boolean {
   const a = attempts.get(ip);
   return !a || a.until < Date.now() || a.count < 10;
+}
+// Forget expired entries so guessing from many addresses can't grow this list without bound.
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, a] of attempts) if (a.until < now) attempts.delete(ip);
+}, 60000).unref();
+
+// One password check at a time, for everyone. Each check first waits out the current slow-down, so the delay limits the
+// total guessing rate: a thousand requests sent at once from a thousand addresses are checked one after another, not
+// all together after a single shared wait. The line is short; when it is full, new attempts are turned away at once
+// instead of piling up in memory.
+const MAX_WAITING = 8;
+let waiting = 0;
+let line: Promise<unknown> = Promise.resolve();
+
+export class LoginBusyError extends Error {}
+
+export function checkLoginPassword(password: string): Promise<boolean> {
+  if (waiting >= MAX_WAITING) return Promise.reject(new LoginBusyError());
+  waiting++;
+  const run = async () => {
+    try {
+      const delay = loginThrottleMs();
+      if (delay) await new Promise((r) => setTimeout(r, delay));
+      const stored = getSetting('password_hash');
+      return !!stored && (await verifyPassword(password, stored));
+    } finally {
+      waiting--;
+    }
+  };
+  const result = line.then(run, run);
+  line = result.catch(() => {});
+  return result;
 }
 
 // Global, IP-independent, persisted record of recent failures.
