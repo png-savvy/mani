@@ -8,6 +8,7 @@ import type { BudgetMonth } from '../types';
 import { currentMonth, isValidMonth } from '../../../shared/util';
 
 interface Plan {
+  income: number;
   effective: Record<number, number>;
   total: number;
 }
@@ -51,10 +52,14 @@ export default function AssignPage() {
         .filter((g) => g.categories.length > 0),
     [data.groups, data.categories, data.settings.showCcPayments],
   );
-  const current = useMemo(() => {
-    const m = new Map<number, number>();
-    for (const c of view?.groups.flatMap((g) => g.categories) ?? []) m.set(c.id, c.assigned);
-    return m;
+  const [current, balance] = useMemo(() => {
+    const assigned = new Map<number, number>();
+    const available = new Map<number, number>();
+    for (const c of view?.groups.flatMap((g) => g.categories) ?? []) {
+      assigned.set(c.id, c.assigned);
+      available.set(c.id, c.available);
+    }
+    return [assigned, available];
   }, [view]);
 
   if (!plan || !view) return <div className="page"><div className="spinner" /></div>;
@@ -70,7 +75,11 @@ export default function AssignPage() {
 
   const added = ids.reduce((s, id) => s + value(id) - now(id), 0);
   const total = ids.reduce((s, id) => s + value(id), 0);
-  const rtaAfter = view.readyToAssign.total - added;
+  // The tracker counts against the monthly income from the Monthly Plan, not against Ready to Assign.
+  const income = plan.income;
+  const left = income - total;
+  const over = income > 0 && left < 0;
+  const has = (id: number) => balance.get(id) ?? 0;
   const changes = ids.filter((id) => value(id) !== now(id)).length;
   const edited = Object.keys(edits).length;
   const past = !view.plan.canApply;
@@ -101,7 +110,8 @@ export default function AssignPage() {
 
       <p className="muted plan-intro">
         Each category starts at its <Link to="/plan">Monthly Plan</Link> amount. Change anything you like for {fmtMonth(month)}, then approve.
-        Nothing is assigned until you approve, and your Monthly Plan stays exactly as it is.
+        The bar at the bottom tracks how much of your monthly income is left to assign as you go. Nothing is assigned until you approve, and
+        your Monthly Plan stays exactly as it is.
       </p>
 
       {past && <div className="callout plan-status">{fmtMonth(month)} is in the past. Money can only be assigned this way for this month or a later one.</div>}
@@ -123,6 +133,12 @@ export default function AssignPage() {
             Reset all to plan
           </button>
         </div>
+        <div className="assign-row assign-head">
+          <span>Category</span>
+          <span className="num assign-col">Available now</span>
+          <span className="num assign-col">Assigned now</span>
+          <span className="num">Assign</span>
+        </div>
         {groups.map((g) => (
           <div key={g.id} className="plan-group">
             <div className="plan-row plan-group-row">
@@ -132,40 +148,76 @@ export default function AssignPage() {
             {g.categories.map((c) => {
               const isEdited = edits[c.id] !== undefined;
               const diff = value(c.id) - now(c.id);
+              const change = diff !== 0 && (
+                <b className={diff > 0 ? 'assign-up' : 'assign-down'}>
+                  {diff > 0 ? '+' : '−'}
+                  {money(Math.abs(diff))}
+                </b>
+              );
               return (
-                <div key={c.id} className={`plan-row assign-row ${isEdited ? 'is-edited' : ''}`}>
+                <div key={c.id} className={`assign-row ${isEdited ? 'is-edited' : ''}`}>
                   <span className="plan-cat">
                     {c.name}
                     <span className="muted small assign-sub">
-                      Plan {money(planned(c.id))}
-                      {now(c.id) > 0 && <> · has {money(now(c.id))}</>}
-                      {diff !== 0 && <b className={diff > 0 ? 'assign-up' : 'assign-down'}> · {diff > 0 ? '+' : '−'}{money(Math.abs(diff))}</b>}
+                      <span className="assign-narrow">
+                        <span className={has(c.id) < 0 ? 'assign-down' : ''}>{money(has(c.id))} available</span> · {money(now(c.id))} assigned ·{' '}
+                      </span>
+                      plan {money(planned(c.id))}
+                      {isEdited && (
+                        <>
+                          {' · '}
+                          <button className="linklike small" title={`Back to ${money(start(c.id))}`} onClick={() => setValue(c.id, start(c.id))}>
+                            Reset
+                          </button>
+                        </>
+                      )}
+                      {change && <span className="assign-narrow"> · {change}</span>}
                     </span>
                   </span>
-                  {isEdited ? (
-                    <button className="linklike small" title={`Back to ${money(start(c.id))}`} onClick={() => setValue(c.id, start(c.id))}>
-                      Reset
-                    </button>
-                  ) : (
-                    <span />
-                  )}
+                  <span className="num assign-col">
+                    <span className={has(c.id) < 0 ? 'assign-down' : ''}>{money(has(c.id))}</span>
+                    {change && <span className="small assign-after">{money(has(c.id) + diff)} after</span>}
+                  </span>
+                  <span className="num assign-col">
+                    {money(now(c.id))}
+                    {change && <span className="small assign-after">{change}</span>}
+                  </span>
                   <MoneyField value={value(c.id)} allowNegative={false} ariaLabel={`Assign to ${c.name} for ${fmtMonth(month)}`} onCommit={(v) => setValue(c.id, v)} />
                 </div>
               );
             })}
           </div>
         ))}
-        <p className="muted small">Hidden categories aren't listed. A category that already has more than its plan keeps what it has unless you lower it here.</p>
+        <p className="muted small">
+          "Available now" is what the category has to spend today, including anything carried over. Hidden categories aren't listed. A category that
+          already has more assigned than its plan keeps that amount unless you lower it here.
+        </p>
       </section>
 
-      <div className={`plan-footer ${rtaAfter < 0 ? 'is-over' : ''}`}>
+      <div className={`plan-footer ${over ? 'is-over' : ''}`}>
         <div className="plan-totals">
-          <span>
-            {added >= 0 ? 'Adding' : 'Taking back'} <b>{money(Math.abs(added))}</b> · {money(total)} assigned in all
-          </span>
-          <span className={rtaAfter < 0 ? 'plan-over' : 'plan-left'}>
-            {rtaAfter < 0 ? `${money(-rtaAfter)} more than you have to assign` : `${money(rtaAfter)} left in Ready to Assign`}
-          </span>
+          {income > 0 ? (
+            <>
+              <span>
+                Assigned <b>{money(total)}</b> of <b>{money(income)}</b> monthly income
+              </span>
+              <span className={over ? 'plan-over' : 'plan-left'}>{over ? `${money(-left)} over your income` : `${money(left)} left to assign`}</span>
+            </>
+          ) : (
+            <>
+              <span>
+                Assigned <b>{money(total)}</b>
+              </span>
+              <span className="muted small">
+                Enter your monthly income in the <Link to="/plan">Monthly Plan</Link> to see how much is left to assign.
+              </span>
+            </>
+          )}
+          {added !== 0 && (
+            <span className="muted small">
+              {added > 0 ? `${money(added)} more` : `${money(-added)} less`} than is assigned now
+            </span>
+          )}
         </div>
         <div className="row-gap">
           <Link to={`/budget/${month}`} className="btn btn-ghost">Cancel</Link>
