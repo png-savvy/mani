@@ -429,7 +429,7 @@ export default function BudgetPage() {
                         )}
                         {isMobile && c.startAssigned != null && (
                           <span className="start-note">
-                            Started with {money(c.startAssigned)}
+                            Started with {money(c.carry + c.startAssigned)}
                             {c.assigned !== c.startAssigned && (
                               <b className={c.assigned > c.startAssigned ? 'pos' : 'neg'}>
                                 {' '}
@@ -444,7 +444,13 @@ export default function BudgetPage() {
                         )}
                       </span>
                       <span className="num" onClick={(e) => e.stopPropagation()}>
-                        <span title={c.startAssigned != null ? `Started the month with ${money(c.startAssigned)}` : undefined}>
+                        <span
+                          title={
+                            c.startAssigned != null
+                              ? `Started the month with ${money(c.carry + c.startAssigned)}: ${money(c.carry)} carried over + ${money(c.startAssigned)} assigned`
+                              : undefined
+                          }
+                        >
                           <MoneyField value={c.assigned} relative onCommit={(v) => setAssigned(c, v)} ariaLabel={`Assigned to ${c.name}`} />
                         </span>
                       </span>

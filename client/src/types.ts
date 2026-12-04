@@ -140,7 +140,10 @@ export interface BudgetCategory {
   targetStatus: TargetStatus | null;
   carry: number;
   assigned: number;
-  /** Assigned right after the month's plan was assigned; null if the month was never assigned that way. */
+  /**
+   * Assigned right after the month's plan was assigned; null if the month was never assigned that way.
+   * The balance the category started the month with is this plus `carry`.
+   */
   startAssigned?: number | null;
   activity: number;
   available: number;
