@@ -418,7 +418,7 @@ function Insights() {
                     <td className="meter-col">
                       <Meter pct={r.used ?? 101} label={r.used === null ? `${r.name}: spending with nothing budgeted` : `${r.name}: ${r.used}% of budget used`} />
                       <span className={`meter-pct ${r.used === null || r.used > 100 ? 'neg' : ''}`}>
-                        {r.used === null ? 'Not budgeted' : r.used > 100 ? `Over · ${r.used}%` : `${r.used}%`}
+                        {r.used === null ? 'Not budgeted' : r.used > 999 ? 'Far over' : r.used > 100 ? `Over · ${r.used}%` : `${r.used}%`}
                       </span>
                     </td>
                   </tr>

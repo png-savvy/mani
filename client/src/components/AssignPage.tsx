@@ -129,10 +129,8 @@ export default function AssignPage() {
       </header>
 
       <p className="muted plan-intro">
-        Each category starts at its <Link to="/plan">Monthly Plan</Link> amount. Change anything you like for {fmtMonth(month)}, then approve.
-        To make a category finish at an exact balance, switch it to <b>End at</b> and type that balance: the amount to assign is worked out
-        from what it has now. The bar at the bottom tracks how much of your monthly income is left to assign as you go. Nothing is assigned until you approve, and
-        your Monthly Plan stays exactly as it is.
+        Starts from your <Link to="/plan">Monthly Plan</Link>. Change any amount, or switch a category to <b>End at</b> to type the balance it
+        should finish with. Nothing is assigned until you approve, and your plan isn't changed.
       </p>
 
       {past && <div className="callout plan-status">{fmtMonth(month)} is in the past. Money can only be assigned this way for this month or a later one.</div>}

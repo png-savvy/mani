@@ -1,92 +1,51 @@
 :root {
-  color-scheme: light;
-  /* Mani brand: PNG black, red and kina-shell gold */
-  --bg: #f6f4ef;
-  --surface: #ffffff;
-  --surface-2: #faf8f3;
-  --border: #e7e2d8;
-  --border-strong: #d3ccbe;
-  --text: #1e1b16;
-  --text-2: #554e44;
-  --muted: #857c6e;
-  --primary: #d9a21b;
-  --primary-hover: #c48f12;
-  --primary-soft: #fbf1d3;
-  --on-primary: #1e1606;
-  --link: #8a5a00;
-  --focus: #a87908;
+  /* Mani's look: black and greys, with the coin's gold kept for the things you press. One look, day or night. */
+  color-scheme: dark;
+  --bg: #0e0e0e;
+  --surface: #171717;
+  --surface-2: #1e1e1e;
+  --border: #2a2a2a;
+  --border-strong: #3b3b3b;
+  --text: #f2f2f2;
+  --text-2: #c6c6c6;
+  --muted: #8e8e8e;
+  --primary: #e9b53a;
+  --primary-hover: #f2c55a;
+  --primary-soft: #2a2414;
+  --on-primary: #171204;
+  --link: #f2c55a;
+  --focus: #f2c55a;
   --brand-red: #ce1126;
-  --gold-bg: #ffecb3;
-  --gold-text: #7a5400;
-  --credit-bg: #ffe1c7;
-  --credit: #a8480a;
-  --pos: #1f8a4c;
-  --pos-bg: #d8f3e2;
-  --warn: #8a6100;
-  --warn-bg: #ffecb3;
-  --neg: #c92a2a;
-  --neg-bg: #ffe0e0;
+  --gold-bg: #2b2b2b;
+  --gold-text: #e4e4e4;
+  --credit-bg: #2b2b2b;
+  --credit: #d2d2d2;
+  --pos: #7ed6a3;
+  --pos-bg: #16301f;
+  --warn: #dcdcdc;
+  --warn-bg: #2e2e2e;
+  --neg: #ff8080;
+  --neg-bg: #3d1b1b;
   --neg-solid: #e03131;
   --on-neg-solid: #ffffff;
-  --zero-bg: #efebe3;
-  --sidebar: #141110;
-  --sidebar-2: #2a2320;
-  --sidebar-text: #ede6da;
-  --sidebar-muted: #a39885;
-  --hover: rgba(217, 162, 27, 0.08);
-  --selected: #fcf3dc;
-  --unapproved: #fffbe8;
-  --grid: #efebe3;
-  --axis: #857c6e;
-  --series-1: #2a78d6;
-  --series-2: #eb6834;
-  --shadow: 0 8px 28px rgba(20, 28, 50, 0.16);
-  --radius: 8px;
+  --zero-bg: #262626;
+  --sidebar: #090909;
+  --sidebar-2: #1c1c1c;
+  --sidebar-text: #ededed;
+  --sidebar-muted: #8e8e8e;
+  --hover: rgba(255, 255, 255, 0.05);
+  --selected: #242424;
+  --unapproved: #1c1c1c;
+  --grid: #262626;
+  --axis: #8e8e8e;
+  --series-1: #d6d6d6;
+  --series-2: #7c7c7c;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
+  --radius: 6px;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   font-size: 14px;
   line-height: 1.4;
   color: var(--text);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --bg: #131210;
-    --surface: #1b1a18;
-    --surface-2: #22201d;
-    --border: #302c27;
-    --border-strong: #403a33;
-    --text: #eeeae3;
-    --text-2: #c9c2b6;
-    --muted: #9a9183;
-    --primary: #e9b53a;
-    --primary-hover: #f2c55a;
-    --primary-soft: #3a2e12;
-    --on-primary: #1e1606;
-    --link: #f2c55a;
-    --focus: #f2c55a;
-    --gold-bg: #4a3a0c;
-    --gold-text: #ffd166;
-    --credit-bg: #4a2a10;
-    --credit: #ffa94d;
-    --pos: #5fd394;
-    --pos-bg: #173d29;
-    --warn: #ffd166;
-    --warn-bg: #4a3a0c;
-    --neg: #ff6b6b;
-    --neg-bg: #6b1a1a;
-    --zero-bg: #2b2824;
-    --sidebar: #0d0b0a;
-    --sidebar-2: #221c19;
-    --hover: rgba(233, 181, 58, 0.08);
-    --selected: #2e2716;
-    --unapproved: #2e2a16;
-    --grid: #2b2824;
-    --axis: #9a9183;
-    --series-1: #3987e5;
-    --series-2: #d95926;
-    --shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
-  }
 }
 
 * {
@@ -561,14 +520,14 @@ textarea {
   padding: 9px;
   background: var(--sidebar-2);
   color: #fff;
-  border: 1px dashed #5a4a32;
+  border: 1px dashed var(--border-strong);
   border-radius: 8px;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
 }
 .add-account:hover {
-  background: #3a302a;
+  background: var(--border);
 }
 
 /* ---------- pages ---------- */
@@ -1373,7 +1332,7 @@ textarea {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(12, 16, 30, 0.5);
+  background: rgba(0, 0, 0, 0.6);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -1791,7 +1750,7 @@ details.help summary {
   position: fixed;
   inset: 0;
   z-index: 150;
-  background: rgba(12, 16, 30, 0.5);
+  background: rgba(0, 0, 0, 0.6);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2178,7 +2137,7 @@ details.help summary {
     display: block;
     position: fixed;
     inset: 0;
-    background: rgba(12, 16, 30, 0.5);
+    background: rgba(0, 0, 0, 0.6);
     z-index: 45;
   }
   .mobile-nav {
@@ -2958,5 +2917,52 @@ details.help summary {
 @media (max-width: 760px) {
   .assign-mode button {
     min-height: 30px;
+  }
+}
+
+/* ---- plainer and flatter ---- */
+.card,
+.m-card {
+  box-shadow: none;
+}
+.m-card.unapproved {
+  border-left-color: var(--primary);
+}
+.plan-banner {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+.sidebar {
+  border-right: 1px solid var(--border);
+}
+.chip.active {
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--text);
+}
+
+/* Assign screen: the Assign / End at switch is a quiet control, and sits beside the amount where there is room. */
+.assign-mode button.active {
+  background: var(--border-strong);
+  color: var(--text);
+}
+.assign-page .plan-group-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+@media (min-width: 761px) {
+  .assign-row {
+    grid-template-columns: minmax(0, 1fr) 120px 120px 270px;
+  }
+  .assign-entry {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+  .assign-mode {
+    flex: none;
+    width: 120px;
+  }
+  .assign-entry .money-input {
+    min-width: 0;
   }
 }
