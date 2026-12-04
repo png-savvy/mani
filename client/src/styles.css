@@ -1,5 +1,5 @@
 :root {
-  /* Mani's look: black and greys, with the coin's gold kept for the things you press. One look, day or night. */
+  /* Mani's look: black and greys, the coin's gold for the things you press, green for money you have. One look, day or night. */
   color-scheme: dark;
   --bg: #0e0e0e;
   --surface: #171717;
@@ -16,8 +16,9 @@
   --link: #f2c55a;
   --focus: #f2c55a;
   --brand-red: #ce1126;
-  --gold-bg: #2b2b2b;
-  --gold-text: #e4e4e4;
+  /* Money you have (category balances, Ready to Assign): soft green. The names are from when these were gold. */
+  --gold-bg: #15301f;
+  --gold-text: #86dba9;
   --credit-bg: #2b2b2b;
   --credit: #d2d2d2;
   --pos: #7ed6a3;
