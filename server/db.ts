@@ -181,6 +181,26 @@ addColumn('categories', 'plan_percent', 'INTEGER');
 // separated again, so they are never re-joined.
 addColumn('transactions', 'auto_transfer', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('transactions', 'no_auto_transfer', 'INTEGER NOT NULL DEFAULT 0');
+// Everything else the bank said about an imported transaction (its own wording, marketplace, place…), as JSON.
+addColumn('transactions', 'import_details', 'TEXT');
+// What each category had assigned right after the month's plan was assigned ("started the month with").
+db.exec(`CREATE TABLE IF NOT EXISTS month_start (
+  month TEXT NOT NULL,
+  category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+  assigned INTEGER NOT NULL,
+  PRIMARY KEY (month, category_id)
+);`);
+// A transaction that a second source also reported (the bank link and a file from the bank's website, say) keeps that
+// source's id here, so the same real transaction is recognised from either one and never added twice.
+db.exec(`CREATE TABLE IF NOT EXISTS import_aliases (
+  id INTEGER PRIMARY KEY,
+  txn_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+  account_id INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  import_id TEXT NOT NULL,
+  UNIQUE(account_id, import_id)
+);
+CREATE INDEX IF NOT EXISTS idx_import_aliases_txn ON import_aliases(txn_id);`);
 // Amazon order details sent by the Mani Amazon extension (see amazon.ts).
 db.exec(`CREATE TABLE IF NOT EXISTS amazon_orders (
   order_id TEXT PRIMARY KEY,

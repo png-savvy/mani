@@ -232,10 +232,11 @@ export default function FileImportModal({ account, onClose }: { account: Account
 
   const doImport = async () => {
     setBusy(true);
-    const r = await run(() => api.post<{ imported: number; matched: number; skipped: number }>(`/accounts/${account.id}/import-file`, { items }));
+    const r = await run(() => api.post<{ imported: number; matched: number; skipped: number; paired?: number }>(`/accounts/${account.id}/import-file`, { items }));
     setBusy(false);
     if (r) {
-      toast(`Imported ${r.imported}, matched ${r.matched}, skipped ${r.skipped} duplicate(s)`, 'success');
+      const already = r.skipped + (r.paired ?? 0);
+      toast(`Added ${r.imported} new, matched ${r.matched} you entered by hand, ${already} already here`, 'success');
       onClose();
     }
   };
@@ -255,8 +256,9 @@ export default function FileImportModal({ account, onClose }: { account: Account
       }
     >
       <p className="muted">
-        Download a <b>CSV</b>, <b>OFX</b> or <b>QFX</b> (Quicken/Web Connect) file from your bank's website and choose it here. Duplicates are skipped
-        automatically and transactions you already entered by hand are matched.
+        Download a <b>CSV</b>, <b>OFX</b> or <b>QFX</b> (Quicken/Web Connect) file from your bank's website and choose it here. Anything already here is
+        skipped, including transactions your bank link brought in, so a file is a safe way to fill in ones the link missed. Transactions you
+        entered by hand are matched.
       </p>
       <input type="file" accept=".csv,.txt,.ofx,.qfx" onChange={(e) => onFile(e.target.files?.[0])} aria-label="Choose file" />
       {fileName && <p className="small muted">{fileName}</p>}

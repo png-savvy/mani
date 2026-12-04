@@ -24,6 +24,9 @@ const connId = Number(
 );
 db.prepare(`INSERT INTO external_accounts (connection_id, external_id, name) VALUES (?, 'ext1', 'Card')`).run(connId);
 const acct = createAccount({ name: 'Card', type: 'checking', balance: 0, connectionId: connId, externalId: 'ext1', importStart: addDays(today, -60) });
+// The one-time re-read that fills in bank details has its own test below; keep it out of the others.
+const { setSetting: setFlag } = await import('../db.ts');
+setFlag(`plaid_details_filled_${connId}`, 'test');
 
 type Page = { added?: any[]; modified?: any[]; removed?: any[]; has_more?: boolean; next_cursor: string; transactions_update_status?: string };
 let script: (Page | { status: number; body: any } | Error)[] = [];
@@ -134,4 +137,119 @@ test('review count is unapproved plus uncategorized, counted once each', () => {
   const cat = (db.prepare(`SELECT id FROM categories WHERE kind NOT IN ('cc_payment','income') LIMIT 1`).get() as { id: number }).id;
   db.prepare(`UPDATE transactions SET category_id = ? WHERE account_id = ?`).run(cat, acct.id);
   assert.equal(review(), 0);
+});
+
+// ---- the same transaction arriving from two sources (bank link + a file from the bank's website) ----
+
+const { importTransactions } = await import('../txns.ts');
+const rowsWith = (cents: number) => (db.prepare(`SELECT id, import_id, date FROM transactions WHERE account_id = ? AND amount = ? ORDER BY id`).all(acct.id, cents) as { id: number; import_id: string; date: string }[]);
+const fileRow = (id: string, cents: number, daysAgo: number) => ({ importId: `csv:${id}`, date: addDays(today, -daysAgo), amount: cents, payeeName: 'FILE ' + id });
+
+test('a file from the bank fills gaps without doubling what the bank link already brought in', async () => {
+  script = [{ added: [txn('f1', 31.11, { date: addDays(today, -6) }), txn('f2', 42.22, { date: addDays(today, -4) })], next_cursor: 'f-1' }];
+  await syncConnection(connId);
+
+  // The file has both of those (one dated a day later) plus a third the bank link never delivered.
+  const file = [fileRow('one', -3111, 5), fileRow('two', -4222, 4), fileRow('gap', -5333, 3)];
+  const r = importTransactions(acct.id, file);
+  assert.deepEqual([r.imported, r.paired, r.skipped], [1, 2, 0]);
+  assert.equal(rowsWith(-3111).length, 1);
+  assert.equal(rowsWith(-4222).length, 1);
+  assert.deepEqual(rowsWith(-5333).map((x) => x.import_id), ['csv:gap']);
+
+  const again = importTransactions(acct.id, file);
+  assert.deepEqual([again.imported, again.paired, again.skipped], [0, 0, 3], 'the same file a second time changes nothing');
+});
+
+test('two equal charges in a file need two transactions: only one pairs with the single one already here', async () => {
+  script = [{ added: [txn('eq1', 14.05, { date: addDays(today, -5) })], next_cursor: 'f-2' }];
+  await syncConnection(connId);
+  const r = importTransactions(acct.id, [fileRow('eq-a', -1405, 5), fileRow('eq-b', -1405, 6)]);
+  assert.deepEqual([r.imported, r.paired], [1, 1]);
+  assert.equal(rowsWith(-1405).length, 2);
+});
+
+test('when the bank link delivers late what a file already added, it is recognised, even on a full re-read', async () => {
+  script = [{ added: [txn('late', 53.33, { date: addDays(today, -3) })], next_cursor: 'f-3' }];
+  const r = await syncConnection(connId);
+  assert.equal(r.imported, 0);
+  assert.equal(rowsWith(-5333).length, 1, 'not added a second time');
+
+  // A different, later charge of the same amount is a new transaction, not the same one again.
+  script = [{ added: [txn('late', 53.33, { date: addDays(today, -3) }), txn('other', 53.33, { date: addDays(today, -1) })], next_cursor: 'f-4' }];
+  const r2 = await syncConnection(connId);
+  assert.equal(r2.imported, 1);
+  assert.equal(rowsWith(-5333).length, 2);
+});
+
+test('same-source records never pair, and far-apart dates never pair', async () => {
+  script = [{ added: [txn('s1', 9.99, { date: addDays(today, -3) }), txn('s2', 9.99, { date: addDays(today, -3) })], next_cursor: 'f-5' }];
+  const r = await syncConnection(connId);
+  assert.equal(r.imported, 2, 'two identical charges from the bank link are two transactions');
+  const far = importTransactions(acct.id, [fileRow('far', -999, 20)]);
+  assert.deepEqual([far.imported, far.paired], [1, 0]);
+});
+
+test('a transaction the bank link withdraws is kept when a file confirmed it', async () => {
+  script = [{ added: [txn('w1', 61.01), txn('w2', 62.02)], next_cursor: 'f-6' }];
+  await syncConnection(connId);
+  importTransactions(acct.id, [fileRow('w1', -6101, 2)]); // only w1 is confirmed by the file
+  script = [{ removed: [{ transaction_id: 'w1' }, { transaction_id: 'w2' }], next_cursor: 'f-7' }];
+  await syncConnection(connId);
+  assert.equal(rowsWith(-6101).length, 1, 'confirmed by the file: kept');
+  assert.equal(rowsWith(-6202).length, 0, 'unconfirmed and unapproved: removed as before');
+});
+
+// ---- everything else the bank says about a transaction ----
+
+const { plaidDetails } = await import('../banks.ts');
+const detailsOf = (importId: string) => JSON.parse((db.prepare(`SELECT import_details d FROM transactions WHERE import_id = ?`).get(importId) as { d: string | null }).d ?? 'null');
+
+test("the bank's own wording and extra details are kept, not just the tidied merchant name", async () => {
+  const etsy = txn('etsy', 18.5, {
+    name: 'Etsy.com*ThirdLayerCo',
+    merchant_name: 'Thirdlayerco',
+    original_description: 'ETSY.COM*THIRDLAYERCO 718-8557955 NY',
+    counterparties: [{ name: 'Thirdlayerco', type: 'merchant' }, { name: 'Etsy', type: 'marketplace' }],
+    personal_finance_category: { primary: 'GENERAL_MERCHANDISE', detailed: 'GENERAL_MERCHANDISE_ONLINE_MARKETPLACES' },
+    payment_channel: 'online',
+    location: { city: 'Brooklyn', region: 'NY' },
+    website: 'etsy.com',
+    authorized_date: addDays(today, -3),
+  });
+  assert.deepEqual(plaidDetails(etsy), {
+    description: 'ETSY.COM*THIRDLAYERCO 718-8557955 NY',
+    merchant: 'Thirdlayerco',
+    others: ['Etsy (Marketplace)'],
+    category: 'General merchandise · Online marketplaces',
+    channel: 'online',
+    location: 'Brooklyn, NY',
+    website: 'etsy.com',
+    authorized: addDays(today, -3),
+  });
+  assert.deepEqual(plaidDetails(txn('bare', 1)), { description: 'Shop bare' }, 'nothing is invented when the bank says little');
+
+  script = [{ added: [etsy], next_cursor: 'd-1' }];
+  await syncConnection(connId);
+  assert.equal(detailsOf('plaid:etsy').description, 'ETSY.COM*THIRDLAYERCO 718-8557955 NY');
+  assert.deepEqual(detailsOf('plaid:etsy').others, ['Etsy (Marketplace)']);
+});
+
+test('older transactions get their details filled in once, and nothing else about them changes', async () => {
+  db.prepare(`DELETE FROM settings WHERE key = ?`).run(`plaid_details_filled_${connId}`);
+  db.prepare(`UPDATE transactions SET import_details = NULL WHERE import_id = 'plaid:a'`).run(); // as if imported before details were kept
+  const before = db.prepare(`SELECT COUNT(*) n, SUM(amount) total FROM transactions`).get();
+  script = [
+    { next_cursor: 'd-2' }, // the normal sync: nothing new
+    // the one-time re-read of everything: one we have, one the user has deleted since
+    { added: [txn('a', 11, { original_description: 'SHOP A #123 AUSTIN TX' }), txn('gone-by-hand', 99)], next_cursor: 'ignored' },
+  ];
+  await syncConnection(connId);
+  assert.equal(detailsOf('plaid:a').description, 'SHOP A #123 AUSTIN TX');
+  assert.deepEqual(db.prepare(`SELECT COUNT(*) n, SUM(amount) total FROM transactions`).get(), before, 'nothing added back, nothing removed');
+  assert.equal(cursor(), 'd-2', 'the re-read does not disturb where the next sync resumes');
+
+  script = [{ next_cursor: 'd-3' }];
+  await syncConnection(connId);
+  assert.equal(script.length, 0, 'the re-read happens only once');
 });

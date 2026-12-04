@@ -1,6 +1,6 @@
-import { db, getAccount, getSetting } from './db.ts';
+import { db, getAccount, getSetting, setSetting } from './db.ts';
 import { decrypt, encrypt } from './security.ts';
-import { HttpError, createStartingBalance, importTransactions, removeImported, startingBalanceCategory, type ImportItem } from './txns.ts';
+import { HttpError, createStartingBalance, importTransactions, removeImported, startingBalanceCategory, type ImportDetails, type ImportItem } from './txns.ts';
 import { createAccount } from './accounts.ts';
 import { detectTransfers } from './transfers.ts';
 import { matchAmazon } from './amazon.ts';
@@ -125,6 +125,67 @@ async function refreshPlaidAccounts(connId: number) {
   }
 }
 
+const words = (s: string) => s.toLowerCase().replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+
+/**
+ * Everything useful Plaid says about a transaction beyond the tidied-up merchant name. The bank's own wording matters
+ * most: "Etsy.com*ThirdLayerCo" is tidied to "Thirdlayerco", which on its own doesn't tell you it was an Etsy order.
+ */
+export function plaidDetails(t: any): ImportDetails {
+  const d: ImportDetails = {};
+  const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 300) : undefined);
+  d.description = text(t.original_description) ?? text(t.name);
+  d.merchant = text(t.merchant_name);
+  const others = (Array.isArray(t.counterparties) ? t.counterparties : [])
+    .filter((c: any) => text(c?.name) && c.name !== t.merchant_name)
+    .map((c: any) => (c.type && c.type !== 'merchant' ? `${c.name} (${words(String(c.type))})` : String(c.name)).slice(0, 100));
+  if (others.length) d.others = others.slice(0, 5);
+  const pfc = t.personal_finance_category;
+  if (pfc?.primary) {
+    const detailed = String(pfc.detailed ?? '').replace(pfc.primary + '_', '');
+    d.category = words(pfc.primary) + (detailed && detailed !== pfc.primary ? ' · ' + words(detailed) : '');
+  }
+  if (t.payment_channel && t.payment_channel !== 'other') d.channel = String(t.payment_channel);
+  const loc = t.location ?? {};
+  const place = [loc.address, loc.city, loc.region].filter(Boolean).join(', ');
+  if (place) d.location = place.slice(0, 200);
+  d.website = text(t.website);
+  if (t.authorized_date && t.authorized_date !== t.date) d.authorized = String(t.authorized_date);
+  const pm = t.payment_meta ?? {};
+  const ref = [pm.payment_processor, pm.payee, pm.payer, pm.by_order_of, pm.reason, pm.reference_number && `ref ${pm.reference_number}`, t.check_number && `check ${t.check_number}`]
+    .filter(Boolean)
+    .join(' · ');
+  if (ref) d.reference = ref.slice(0, 300);
+  for (const k of Object.keys(d) as (keyof ImportDetails)[]) if (d[k] === undefined) delete d[k];
+  return d;
+}
+
+const PLAID_SYNC_OPTIONS = { include_original_description: true };
+
+/**
+ * Transactions imported before details were kept have none. Plaid only sends each transaction once, so read the whole
+ * history one more time and fill the details in. Nothing is added, removed or otherwise changed by this.
+ */
+async function backfillPlaidDetails(connId: number, accessToken: string) {
+  const flag = `plaid_details_filled_${connId}`;
+  if (getSetting(flag)) return;
+  const fill = db.prepare(
+    `UPDATE transactions SET import_details = ? WHERE import_details IS NULL AND import_id IN (?, ? || ':unmatched')
+       AND account_id IN (SELECT id FROM accounts WHERE connection_id = ?)`,
+  );
+  let cursor: string | undefined;
+  for (let more = true, pages = 0; more && pages < 40; pages++) {
+    const page: any = await plaidPost('/transactions/sync', { access_token: accessToken, cursor, count: 500, options: PLAID_SYNC_OPTIONS });
+    for (const t of [...page.added, ...page.modified]) {
+      const id = `plaid:${t.transaction_id}`;
+      fill.run(JSON.stringify(plaidDetails(t)), id, id, connId);
+    }
+    more = page.has_more;
+    cursor = page.next_cursor;
+  }
+  setSetting(flag, new Date().toISOString());
+}
+
 async function syncPlaid(connId: number) {
   const conn = getConnection(connId);
   const accessToken = decrypt(conn.secret_enc);
@@ -142,7 +203,7 @@ async function syncPlaid(connId: number) {
     try {
       let hasMore = true;
       while (hasMore) {
-        const page: any = await plaidPost('/transactions/sync', { access_token: accessToken, cursor, count: 500 });
+        const page: any = await plaidPost('/transactions/sync', { access_token: accessToken, cursor, count: 500, options: PLAID_SYNC_OPTIONS });
         added.push(...page.added);
         modified.push(...page.modified);
         removed.push(...page.removed);
@@ -179,6 +240,7 @@ async function syncPlaid(connId: number) {
       date: t.date,
       amount: -decimalToCents(String(t.amount)), // Plaid: positive = money out
       payeeName: t.merchant_name || t.name || 'Unknown',
+      details: plaidDetails(t),
     });
   }
   const totals = { imported: 0, matched: 0, skipped: 0, newIds: [] as number[] };
@@ -203,6 +265,8 @@ async function syncPlaid(connId: number) {
   // Until Plaid has finished pulling history from the bank, more is on its way: check back soon instead of in hours.
   if (updateStatus && updateStatus !== 'HISTORICAL_UPDATE_COMPLETE') retrySoon.add(connId);
   await refreshPlaidAccounts(connId);
+  // A nicety, so it must never fail the sync itself; it is simply tried again next time.
+  await backfillPlaidDetails(connId, accessToken).catch((e) => console.warn('Could not fill in bank details:', (e as Error).message));
   // Plaid pulls ~30 days right after linking, then older history in the background.
   const monthAgo = addDays(todayISO(), -30);
   updateOpeningBalances(
@@ -339,6 +403,11 @@ async function syncSimplefin(connId: number, accountsOnly = false) {
           amount: decimalToCents(String(t.amount)), // SimpleFIN: negative = money out
           payeeName: t.payee || t.description || 'Unknown',
           memo: t.payee && t.description && t.payee !== t.description ? t.description : '',
+          details: {
+            ...(t.description ? { description: String(t.description).slice(0, 300) } : {}),
+            ...(t.memo ? { reference: String(t.memo).slice(0, 300) } : {}),
+            ...(t.transacted_at && epochToISO(t.transacted_at) !== epochToISO(t.posted) ? { authorized: epochToISO(t.transacted_at) } : {}),
+          },
         });
       }
       const r = importTransactions(local, items);

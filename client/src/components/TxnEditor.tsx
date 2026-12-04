@@ -335,7 +335,32 @@ export default function TxnEditor({
           <button className="btn btn-ghost btn-block" onClick={startSplit}>Split into several categories</button>
         )}
         {splitEditor}
-        {txn?.importedPayee && <p className="muted small">Bank description: {txn.importedPayee}</p>}
+        {txn?.importedPayee && !txn.importDetails && <p className="muted small">Bank description: {txn.importedPayee}</p>}
+        {txn?.importDetails && (
+          <dl className="bank-details small">
+            <dt>From your bank</dt>
+            {(
+              [
+                ['Description', txn.importDetails.description],
+                ['Merchant', txn.importDetails.merchant],
+                ['Also involved', txn.importDetails.others?.join(', ')],
+                ['Bank category', txn.importDetails.category],
+                ['How', txn.importDetails.channel],
+                ['Where', txn.importDetails.location],
+                ['Website', txn.importDetails.website],
+                ['Purchased', txn.importDetails.authorized],
+                ['Reference', txn.importDetails.reference],
+              ] as [string, string | undefined][]
+            )
+              .filter(([, v]) => v)
+              .map(([k, v]) => (
+                <div key={k}>
+                  <span className="muted">{k}</span>
+                  <span>{v}</span>
+                </div>
+              ))}
+          </dl>
+        )}
         {txn?.amazon && (
           <div className="amazon-items small">
             <b>Amazon order</b>{' '}

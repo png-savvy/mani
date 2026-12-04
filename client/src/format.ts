@@ -39,6 +39,12 @@ export function fmtDate(iso: string): string {
   return `${m}/${d}/${y}`;
 }
 
+/** Short weekday for a date, e.g. "Thu". */
+export function fmtWeekday(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short' });
+}
+
 export function fmtMonth(month: string, style: 'long' | 'short' = 'long'): string {
   const [y, m] = month.split('-').map(Number);
   return new Date(y, m - 1, 1).toLocaleDateString(locale, { month: style, year: 'numeric' });

@@ -101,6 +101,18 @@ export interface Txn {
   subtransactions: Sub[];
   importId: string | null;
   importedPayee: string | null;
+  /** Everything else the bank said about an imported transaction. */
+  importDetails?: {
+    description?: string;
+    merchant?: string;
+    others?: string[];
+    category?: string;
+    channel?: string;
+    location?: string;
+    website?: string;
+    authorized?: string;
+    reference?: string;
+  } | null;
   matched: boolean;
   /** A transfer the app joined automatically from two bank transactions. */
   autoTransfer: boolean;
@@ -128,6 +140,8 @@ export interface BudgetCategory {
   targetStatus: TargetStatus | null;
   carry: number;
   assigned: number;
+  /** Assigned right after the month's plan was assigned; null if the month was never assigned that way. */
+  startAssigned?: number | null;
   activity: number;
   available: number;
   cashOverspent: number;

@@ -38,7 +38,7 @@ import { pushStatus, removeDevice, sendToAll, subscribe, unsubscribe } from './p
 import { HttpError, accountBalances, deleteTransaction, separateTransfer, importTransactions, listTransactions, saveTransaction, type TxnInput } from './txns.ts';
 import { createAccount, deleteAccount, listAccounts, reconcileAccount, updateAccount } from './accounts.ts';
 import { budgetMode, compute, monthView, targetStatus, emptyState } from './budget.ts';
-import { applyPlan, getPlan, planPreview, planStatus, savePlan, skipPlan } from './plan.ts';
+import { applyPlan, getPlan, monthStart, planPreview, planStatus, savePlan, skipPlan } from './plan.ts';
 import { insights } from './insights.ts';
 import {
   deleteConnection,
@@ -520,7 +520,9 @@ api.get(
   '/budget/:month',
   h((req) => {
     const view = monthView(month(req.params.month));
-    return { ...view, plan: planStatus(view.month) };
+    const start = monthStart(view.month);
+    const groups = view.groups.map((g) => ({ ...g, categories: g.categories.map((c) => ({ ...c, startAssigned: start.get(c.id) ?? null })) }));
+    return { ...view, groups, plan: planStatus(view.month) };
   }),
 );
 

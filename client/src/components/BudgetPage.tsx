@@ -427,12 +427,26 @@ export default function BudgetPage() {
                             />
                           </span>
                         )}
+                        {isMobile && c.startAssigned != null && (
+                          <span className="start-note">
+                            Started with {money(c.startAssigned)}
+                            {c.assigned !== c.startAssigned && (
+                              <b className={c.assigned > c.startAssigned ? 'pos' : 'neg'}>
+                                {' '}
+                                {c.assigned > c.startAssigned ? '+' : '−'}
+                                {money(Math.abs(c.assigned - c.startAssigned))} since
+                              </b>
+                            )}
+                          </span>
+                        )}
                         {c.targetStatus && c.targetStatus.underfunded > 0 && (
                           <span className="target-note">{money(c.targetStatus.underfunded)} more needed this month</span>
                         )}
                       </span>
                       <span className="num" onClick={(e) => e.stopPropagation()}>
-                        <MoneyField value={c.assigned} relative onCommit={(v) => setAssigned(c, v)} ariaLabel={`Assigned to ${c.name}`} />
+                        <span title={c.startAssigned != null ? `Started the month with ${money(c.startAssigned)}` : undefined}>
+                          <MoneyField value={c.assigned} relative onCommit={(v) => setAssigned(c, v)} ariaLabel={`Assigned to ${c.name}`} />
+                        </span>
                       </span>
                       <span className="num col-activity">
                         <Link

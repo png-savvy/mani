@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import { api } from '../api';
 import { useApp } from '../store';
-import { fmtDate, fmtMonth, money, timeAgo } from '../format';
+import { fmtDate, fmtMonth, money, timeAgo, fmtWeekday } from '../format';
 import { CategorySelect, Confirm, Sheet } from './ui';
 import CategoryPicker from './CategoryPicker';
 import { useIsMobile } from '../hooks';
 import TxnEditor from './TxnEditor';
-import AmazonItems, { displayMemo } from './AmazonItems';
+import AmazonItems, { bankWording, displayMemo } from './AmazonItems';
 import ReconcileModal from './ReconcileModal';
 import FileImportModal from './FileImportModal';
 import AccountSettingsModal from './AccountSettingsModal';
@@ -512,9 +512,10 @@ function TxnRow({
         </span>
         <span>{t.flag && <span className={`flag flag-${t.flag}`} title={`${t.flag} flag`} />}</span>
         {showAccount && <span className="ellipsis">{t.accountName}</span>}
-        <span onClick={onEdit}>{fmtDate(t.date)}</span>
-        <span className="ellipsis" onClick={onEdit} title={t.importedPayee ? `Bank description: ${t.importedPayee}` : undefined}>
+        <span className="reg-date" onClick={onEdit} title={fmtWeekday(t.date)}>{fmtDate(t.date)}</span>
+        <span className="ellipsis" onClick={onEdit} title={bankWording(t) ? `Bank: ${bankWording(t)}` : t.importedPayee ? `Bank description: ${t.importedPayee}` : undefined}>
           {t.transferAccountName ? `Transfer : ${t.transferAccountName}` : t.payeeName ?? <span className="muted">—</span>}
+          {bankWording(t) && <span className="reg-bank"> · {bankWording(t)}</span>}
         </span>
         <span
           className={`ellipsis ${info.canPick && (quickCategory || info.needs) ? 'pickable' : ''}`}
@@ -623,6 +624,12 @@ function MobileTxnCard({
   const info = categoryInfo(t, accounts);
   return (
     <div className={`m-card ${!t.approved ? 'unapproved' : ''}`} onClick={onEdit} role="button" tabIndex={0}>
+      <div className="m-card-date">
+        <b>
+          {fmtWeekday(t.date)} {fmtDate(t.date)}
+        </b>
+        {showAccount && <span className="ellipsis"> · {t.accountName}</span>}
+      </div>
       <div className="m-card-main">
         <span className="m-payee">
           {t.flag && <span className={`flag flag-${t.flag}`} />} {t.transferAccountName ? `Transfer : ${t.transferAccountName}` : t.payeeName ?? '—'}
@@ -647,8 +654,6 @@ function MobileTxnCard({
           )}
         </span>
         <span className="m-meta">
-          {showAccount && <>{t.accountName} · </>}
-          {fmtDate(t.date)}
           <button
             className={`cleared-btn ${t.cleared}`}
             onClick={(e) => {
@@ -661,6 +666,7 @@ function MobileTxnCard({
           </button>
         </span>
       </div>
+      {bankWording(t) && <div className="m-memo m-bank">Bank: {bankWording(t)}</div>}
       <AmazonItems t={t} className="m-memo" />
       {displayMemo(t) && <div className="m-memo">{displayMemo(t)}</div>}
       {!t.approved && (

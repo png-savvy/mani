@@ -182,10 +182,15 @@ When you're done, delete `data-sandbox/`.
 
 Open an account, click **File Import**, and choose a CSV, OFX or QFX file downloaded from your bank. Duplicates are skipped automatically.
 
+This also works on an account that is linked to a bank. Bank links occasionally miss a transaction without reporting an error; importing the bank's own download for the month adds only the ones that are missing and leaves the rest alone.
+
 ### How imports behave
 
 - Only **posted** transactions are imported. Pending ones arrive once they post.
 - An imported transaction that matches one you entered (same account, same amount, within ±10 days) is **merged** with it and marked "Matched". If the match is wrong, use **Unmatch**.
+- The same transaction arriving from a second source (a bank link and a file, or two bank links) is recognised by its amount and a date within 5 days, and is not added again. Two equal charges still count as two: each transaction pairs with one record per source.
+- If a bank link later withdraws a transaction, it is removed only while it is unapproved and no other source has confirmed it.
+- Everything else the bank sends is kept and shown when you open a transaction: its own wording (for example `Etsy.com*ThirdLayerCo`, where the payee is tidied to the shop's name), a marketplace or payment app involved, the bank's category, the place, and the purchase date. When the bank's wording says more than the payee name, it is also shown in the list.
 - The category is filled in from your Payee rules (**Payees & Rules**) or from the category you last used for that payee.
 - Approving a transaction, or editing and saving it, approves it.
 

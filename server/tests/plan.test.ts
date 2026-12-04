@@ -9,7 +9,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mani-plan-test-'));
 process.env.DATA_DIR = dir;
 
 const { db } = await import('../db.ts');
-const { getPlan, savePlan, planPreview, applyPlan, planStatus, skipPlan } = await import('../plan.ts');
+const { getPlan, savePlan, planPreview, applyPlan, planStatus, skipPlan, monthStart } = await import('../plan.ts');
 const { insights } = await import('../insights.ts');
 const { setSetting } = await import('../db.ts');
 const { createAccount } = await import('../accounts.ts');
@@ -240,4 +240,27 @@ test('reviewed amounts are assigned exactly for that month and leave the saved p
 
   assert.equal(JSON.stringify(getPlan()), before, 'the saved monthly plan is unchanged');
   assert.equal(assigned('Groceries', addMonths(m, 1)), 0, 'other months untouched');
+});
+
+test("what each category started the month with is remembered when the month is assigned", () => {
+  const m = addMonths(M1, 31);
+  const g = catId('Groceries');
+  const w = catId('Water');
+  assert.equal(monthStart(m).size, 0, 'nothing before the month is assigned');
+  applyPlan(m, false, { [g]: 50000, [w]: 1000 });
+  assert.equal(monthStart(m).get(g), 50000);
+  assert.equal(monthStart(m).get(w), 1000);
+
+  // Moving money around later changes Assigned, not the starting amount.
+  db.prepare(`UPDATE budget_amounts SET assigned = 42000 WHERE category_id = ? AND month = ?`).run(g, m);
+  assert.equal(assigned('Groceries', m), 42000);
+  assert.equal(monthStart(m).get(g), 50000);
+
+  // Assigning the month again starts over from the new amounts.
+  applyPlan(m, true, { [g]: 45000 });
+  assert.equal(monthStart(m).get(g), 45000);
+  assert.equal(monthStart(m).get(w), 1000);
+
+  skipPlan(addMonths(m, 1));
+  assert.equal(monthStart(addMonths(m, 1)).size, 0, 'a skipped month has no starting amounts');
 });

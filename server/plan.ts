@@ -183,6 +183,15 @@ export function applyPlan(month: Month, again = false, amounts?: unknown) {
         .run(month);
     let changed = 0;
     let added = 0;
+    // Remember what every category has right after assigning: the amounts the month "started with".
+    const snapshot = () => {
+      db.prepare(`DELETE FROM month_start WHERE month = ?`).run(month);
+      db.prepare(
+        `INSERT INTO month_start (month, category_id, assigned)
+         SELECT ?, c.id, COALESCE(b.assigned, 0) FROM categories c LEFT JOIN budget_amounts b ON b.category_id = c.id AND b.month = ?
+         WHERE c.kind != 'income'`,
+      ).run(month, month);
+    };
 
     if (amounts !== undefined) {
       if (typeof amounts !== 'object' || amounts === null || Array.isArray(amounts)) throw new HttpError(400, 'Invalid amounts');
@@ -201,6 +210,7 @@ export function applyPlan(month: Month, again = false, amounts?: unknown) {
         }
       }
       mark();
+      snapshot();
       return { changed, added };
     }
 
@@ -213,6 +223,7 @@ export function applyPlan(month: Month, again = false, amounts?: unknown) {
       }
     }
     mark();
+    snapshot();
     return { changed, added: preview.addedTotal };
   })();
 }
@@ -233,4 +244,24 @@ export function planStatus(month: Month) {
     appliedAt: appliedAt(month),
     canApply: month >= currentMonth(),
   };
+}
+
+/** What each category had assigned right after `month`'s plan was assigned; empty if it never was (or was skipped). */
+export function monthStart(month: Month): Map<number, number> {
+  const rows = db.prepare(`SELECT category_id, assigned FROM month_start WHERE month = ?`).all(month) as { category_id: number; assigned: number }[];
+  return new Map(rows.map((r) => [r.category_id, r.assigned]));
+}
+
+// The current month may have been assigned before starting amounts were recorded. Record what it has now, once, so the
+// Budget page has something to show; from the next assignment on the figures are exact.
+{
+  const m = currentMonth();
+  if (appliedAt(m) && !getSetting('month_start_seeded') && monthStart(m).size === 0) {
+    db.prepare(
+      `INSERT INTO month_start (month, category_id, assigned)
+       SELECT ?, c.id, COALESCE(b.assigned, 0) FROM categories c LEFT JOIN budget_amounts b ON b.category_id = c.id AND b.month = ?
+       WHERE c.kind != 'income'`,
+    ).run(m, m);
+  }
+  setSetting('month_start_seeded', '1');
 }

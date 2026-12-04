@@ -335,6 +335,7 @@ export function listTransactions(f: TxnFilter) {
     subtransactions: subsBy.get(r.id) ?? [],
     importId: r.import_id,
     importedPayee: r.imported_payee,
+    importDetails: parseDetails(r.import_details),
     matched: !!r.matched,
     autoTransfer: !!r.auto_transfer,
     amazon: amazon.get(r.id) ?? null,
@@ -365,12 +366,38 @@ export function accountBalances() {
 
 // ---------------- Imports (bank sync and file import share this path) ----------------
 
+function parseDetails(raw: string | null | undefined): ImportDetails | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as ImportDetails;
+  } catch {
+    return null;
+  }
+}
+
 export interface ImportItem {
   importId: string;
   date: ISODate;
   amount: number; // cents, negative = outflow
   payeeName: string;
   memo?: string;
+  /** Anything else the bank said about it; kept as-is and shown with the transaction. */
+  details?: ImportDetails;
+}
+
+export interface ImportDetails {
+  /** The bank's own wording, e.g. "Etsy.com*ThirdLayerCo". */
+  description?: string;
+  merchant?: string;
+  /** Others involved besides the merchant: a marketplace, a payment app… */
+  others?: string[];
+  category?: string;
+  channel?: string;
+  location?: string;
+  website?: string;
+  /** The day the purchase was made, when it differs from the day it posted. */
+  authorized?: string;
+  reference?: string;
 }
 
 function applyRules(text: string): { payeeId: number | null; categoryId: number | null } {
@@ -399,11 +426,31 @@ export function cleanPayee(raw: string): string {
   return s.slice(0, 100) || 'Unknown';
 }
 
+/** How far apart two sources may date the same transaction and still be treated as one. */
+const PAIR_DAYS = 5;
+
 export const importTransactions = db.transaction((accountId: number, items: ImportItem[]) => {
   const acct = mustAccount(accountId);
-  const result = { imported: 0, matched: 0, skipped: 0, newIds: [] as number[] };
+  const result = { imported: 0, matched: 0, skipped: 0, paired: 0, newIds: [] as number[] };
   // A bank record the user un-matched lives on as "<id>:unmatched"; it still counts as imported.
-  const exists = db.prepare(`SELECT id FROM transactions WHERE account_id = ? AND import_id IN (?, ? || ':unmatched')`);
+  const exists = db.prepare(
+    `SELECT id FROM transactions WHERE account_id = ? AND import_id IN (?, ? || ':unmatched')
+     UNION ALL SELECT txn_id FROM import_aliases WHERE account_id = ? AND import_id = ? LIMIT 1`,
+  );
+  // The same real transaction can arrive from two sources: the bank link and a file downloaded from the bank's website,
+  // or two different bank links. Each source has its own ids, so they are paired by amount and a nearby date instead.
+  // A transaction pairs with at most one record per source: two equal charges in a file need two transactions here.
+  const findOtherSource = db.prepare(
+    `SELECT t.id FROM transactions t
+     WHERE t.account_id = ? AND t.amount = ? AND t.import_id IS NOT NULL AND t.date BETWEEN ? AND ?
+       AND substr(t.import_id, 1, instr(t.import_id, ':')) != ?
+       AND NOT EXISTS (SELECT 1 FROM import_aliases a WHERE a.txn_id = t.id AND a.source = ?)
+     ORDER BY abs(julianday(t.date) - julianday(?)), t.id LIMIT 1`,
+  );
+  // Details are filled in once and then left alone, so a later, thinner record can't wipe a fuller one.
+  const fillDetails = db.prepare(`UPDATE transactions SET import_details = ? WHERE id = ? AND import_details IS NULL`);
+  const detailsOf = (it: ImportItem) => (it.details && Object.keys(it.details).length ? JSON.stringify(it.details) : null);
+  const addAlias = db.prepare(`INSERT INTO import_aliases (txn_id, account_id, source, import_id) VALUES (?, ?, ?, ?)`);
   const findMatch = db.prepare(
     `SELECT id FROM transactions
      WHERE account_id = ? AND import_id IS NULL AND amount = ? AND date BETWEEN ? AND ? AND cleared != 'reconciled'
@@ -418,8 +465,27 @@ export const importTransactions = db.transaction((accountId: number, items: Impo
       result.skipped++;
       continue;
     }
-    if (exists.get(acct.id, it.importId, it.importId)) {
+    const have = exists.get(acct.id, it.importId, it.importId, acct.id, it.importId) as { id: number } | undefined;
+    if (have) {
+      if (detailsOf(it)) fillDetails.run(detailsOf(it), have.id);
       result.skipped++;
+      continue;
+    }
+    // The part before the first colon says where a record came from ("plaid:", "csv:"). Without one there is nothing to go on.
+    const source = it.importId.slice(0, it.importId.indexOf(':') + 1);
+    const other = !source ? undefined : (findOtherSource.get(
+      acct.id,
+      it.amount,
+      addDays(it.date, -PAIR_DAYS),
+      addDays(it.date, PAIR_DAYS),
+      source,
+      source,
+      it.date,
+    ) as { id: number } | undefined);
+    if (other) {
+      addAlias.run(other.id, acct.id, source, it.importId);
+      if (detailsOf(it)) fillDetails.run(detailsOf(it), other.id);
+      result.paired++;
       continue;
     }
     const match = findMatch.get(acct.id, it.amount, addDays(it.date, -10), addDays(it.date, 10), it.date) as { id: number } | undefined;
@@ -428,6 +494,7 @@ export const importTransactions = db.transaction((accountId: number, items: Impo
         `UPDATE transactions SET import_id = ?, imported_payee = ?, matched = 1, approved = 0,
          cleared = CASE WHEN cleared = 'uncleared' THEN 'cleared' ELSE cleared END WHERE id = ?`,
       ).run(it.importId, it.payeeName, match.id);
+      if (detailsOf(it)) fillDetails.run(detailsOf(it), match.id);
       result.matched++;
       continue;
     }
@@ -447,10 +514,10 @@ export const importTransactions = db.transaction((accountId: number, items: Impo
     }
     const ins = db
       .prepare(
-        `INSERT INTO transactions (account_id, date, amount, payee_id, category_id, memo, cleared, approved, import_id, imported_payee)
-         VALUES (?, ?, ?, ?, ?, ?, 'cleared', 0, ?, ?)`,
+        `INSERT INTO transactions (account_id, date, amount, payee_id, category_id, memo, cleared, approved, import_id, imported_payee, import_details)
+         VALUES (?, ?, ?, ?, ?, ?, 'cleared', 0, ?, ?, ?)`,
       )
-      .run(acct.id, it.date, it.amount, payeeId, categoryId, (it.memo ?? '').slice(0, 500), it.importId, it.payeeName);
+      .run(acct.id, it.date, it.amount, payeeId, categoryId, (it.memo ?? '').slice(0, 500), it.importId, it.payeeName, detailsOf(it));
     result.newIds.push(Number(ins.lastInsertRowid));
     result.imported++;
   }
@@ -461,7 +528,13 @@ export const importTransactions = db.transaction((accountId: number, items: Impo
 
 /** Removes an imported transaction the bank says no longer exists, unless the user already approved it. */
 export function removeImported(accountId: number, importId: string) {
-  db.prepare(`DELETE FROM transactions WHERE account_id = ? AND import_id = ? AND approved = 0 AND matched = 0`).run(accountId, importId);
+  db.prepare(`DELETE FROM import_aliases WHERE account_id = ? AND import_id = ?`).run(accountId, importId);
+  // One a second source also reported (a file from the bank's website, say) is kept: the bank link withdrawing its
+  // copy doesn't make the transaction any less real.
+  db.prepare(
+    `DELETE FROM transactions WHERE account_id = ? AND import_id = ? AND approved = 0 AND matched = 0
+       AND NOT EXISTS (SELECT 1 FROM import_aliases a WHERE a.txn_id = transactions.id)`,
+  ).run(accountId, importId);
 }
 
 /** Cash starting balances go to Ready to Assign; card debt does not (only a positive card balance does). */

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useApp } from '../store';
 import { moneyInput } from '../format';
 import { evalArithmetic } from '../../../shared/util';
+import { useBackToClose } from '../hooks';
 
 export function Modal({
   title,
@@ -19,6 +20,7 @@ export function Modal({
   wide?: boolean;
   dismissOnBackdrop?: boolean;
 }) {
+  useBackToClose(onClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
@@ -287,6 +289,8 @@ export function Confirm({
 
 /** Full-screen panel on phones (slides up), centered dialog on larger screens. */
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  // Swiping back on a phone closes the panel and leaves you where you were in the list underneath.
+  useBackToClose(onClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
