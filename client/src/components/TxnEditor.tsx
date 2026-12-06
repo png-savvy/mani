@@ -4,6 +4,7 @@ import { useApp } from '../store';
 import { money } from '../format';
 import { CategorySelect, Confirm, MoneyField, PayeeField, TRANSFER_PREFIX } from './ui';
 import CategoryPicker from './CategoryPicker';
+import { hasAmazonItems } from './AmazonItems';
 import { useIsMobile } from '../hooks';
 import type { BudgetMonth, Txn } from '../types';
 import { FLAGS, FREQUENCIES, FREQUENCY_LABELS, currentMonth, todayISO } from '../../../shared/util';
@@ -335,8 +336,8 @@ export default function TxnEditor({
           <button className="btn btn-ghost btn-block" onClick={startSplit}>Split into several categories</button>
         )}
         {splitEditor}
-        {txn?.importedPayee && !txn.importDetails && <p className="muted small">Bank description: {txn.importedPayee}</p>}
-        {txn?.importDetails && (
+        {txn?.importedPayee && !txn.importDetails && !hasAmazonItems(txn) && <p className="muted small">Bank description: {txn.importedPayee}</p>}
+        {txn?.importDetails && !hasAmazonItems(txn) && (
           <dl className="bank-details small">
             <dt>From your bank</dt>
             {(

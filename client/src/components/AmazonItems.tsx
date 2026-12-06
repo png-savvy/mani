@@ -8,7 +8,13 @@ const AUTO_MEMO = /^Amazon( refund)?( \(charge (\d+) of (\d+)\))?(: .*)?$/;
  * What the bank itself called a transaction, when that says more than the tidy payee name does: an Etsy order shows as
  * the shop's name, and only the bank's wording ("Etsy.com*ThirdLayerCo") says it came through Etsy.
  */
+/** Matched to an Amazon order with its items listed: those say what it was, so the bank's own details are left out. */
+export function hasAmazonItems(t: Txn | null | undefined): boolean {
+  return !!t?.amazon?.items.length;
+}
+
 export function bankWording(t: Txn): string | null {
+  if (hasAmazonItems(t)) return null;
   const text = t.importDetails?.description ?? t.importedPayee;
   if (!text) return null;
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
