@@ -201,7 +201,7 @@ function dropCharge(c: ChargeRow) {
 export function matchAmazon(): number {
   const pending = db.prepare(`SELECT * FROM amazon_charges WHERE txn_id IS NULL ORDER BY date, id`).all() as ChargeRow[];
   const findTxns = db.prepare(
-    `SELECT t.id, t.date, e.mask FROM transactions t
+    `SELECT t.id, t.date, t.account_id, e.mask FROM transactions t
      JOIN accounts a ON a.id = t.account_id
      LEFT JOIN payees p ON p.id = t.payee_id
      LEFT JOIN external_accounts e ON e.connection_id = a.connection_id AND e.external_id = a.external_id
@@ -214,7 +214,7 @@ export function matchAmazon(): number {
   let matched = 0;
   for (const c of pending) {
     const [before, after] = c.estimated ? [EST_DATE_BEFORE, EST_DATE_AFTER] : [DATE_BEFORE, DATE_AFTER];
-    let cands = findTxns.all(c.amount, addDays(c.date, -before), addDays(c.date, after)) as { id: number; date: string; mask: string | null }[];
+    let cands = findTxns.all(c.amount, addDays(c.date, -before), addDays(c.date, after)) as { id: number; date: string; account_id: number; mask: string | null }[];
     // Several Amazon transactions of the same amount: prefer the card Amazon says it charged, then the closest date.
     if (cands.length > 1 && c.last4) {
       const sameCard = cands.filter((t) => t.mask === c.last4);
@@ -222,8 +222,12 @@ export function matchAmazon(): number {
     }
     if (cands.length > 1) {
       const dist = (t: { date: string }) => Math.abs(Date.parse(t.date) - Date.parse(c.date));
-      cands.sort((x, y) => dist(x) - dist(y));
-      if (dist(cands[0]) === dist(cands[1])) continue; // genuinely ambiguous: leave it
+      cands.sort((x, y) => dist(x) - dist(y) || x.id - y.id);
+      // Equally close transactions in different accounts: no telling which was charged, so leave it. In the same account
+      // (three identical charges on one card on one day) nothing the bank sends tells them apart, so they are
+      // interchangeable: take them in order, one per Amazon charge.
+      const tied = cands.filter((t) => dist(t) === dist(cands[0]));
+      if (tied.some((t) => t.account_id !== tied[0].account_id)) continue;
       cands = [cands[0]];
     }
     if (cands.length !== 1) continue;

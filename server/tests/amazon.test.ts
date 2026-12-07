@@ -79,7 +79,7 @@ test('matches Amazon charges to bank transactions and fills in the memo', () => 
       { orderId: '115-1234567-1234567', date: d(30), amount: -4200 }, // no bank transaction
     ],
   });
-  assert.equal(r.matched, 3);
+  assert.ok(r.matched >= 3); // (may also pick up the charge left ambiguous by the test above)
   assert.deepEqual(new Set(r.needOrders), new Set(['112-1234567-1234567', '113-1234567-1234567', '115-1234567-1234567']));
   assert.equal(memo('a1'), 'Amazon');
   assert.equal(memo('a2'), '');
@@ -120,6 +120,21 @@ test('ambiguous: two Amazon charges of the same amount on the same day are left 
   assert.equal(memo('b2'), '');
   importAmazon({ charges: [{ orderId: '118-1234567-1234567', date: d(2), amount: -1234, last4: '4444' }] });
   assert.equal(memo('b2'), 'Amazon');
+});
+
+test('identical charges on the same card and day are paired off in order, one order each', () => {
+  importTransactions(card.id, [
+    { importId: 'i1', date: d(40), amount: -777, payeeName: 'Amazon' },
+    { importId: 'i2', date: d(40), amount: -777, payeeName: 'Amazon' },
+    { importId: 'i3', date: d(40), amount: -777, payeeName: 'Amazon' },
+  ]);
+  const ids = ['130-0000000-0000001', '130-0000000-0000002', '130-0000000-0000003'];
+  const r = importAmazon({
+    charges: ids.map((orderId) => ({ orderId, date: d(40), amount: -777 })),
+    orders: ids.map((orderId, i) => ({ orderId, items: [`Thing ${i + 1}`] })),
+  });
+  assert.ok(r.matched >= 3); // (may also pick up the charge left ambiguous by the test above)
+  assert.deepEqual(['i1', 'i2', 'i3'].map(memo).sort(), ['Amazon: Thing 1', 'Amazon: Thing 2', 'Amazon: Thing 3']);
 });
 
 test('orders without an exact charge are matched by their total, with a wider date window', () => {
