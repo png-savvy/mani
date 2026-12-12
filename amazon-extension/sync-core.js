@@ -79,7 +79,7 @@ async function readWithTabs(openTab, cutoff, progress, known) {
       const page = await tab.read();
       let found = parseTransactionTokens(page.tokens);
       if (!found.length) found = parseTransactionTokens(page.lines);
-      for (const c of found) if (!charges.some((x) => x.orderId === c.orderId && x.date === c.date && x.amount === c.amount)) charges.push(c);
+      for (const c of found) if (!charges.some((x) => x.orderId === c.orderId && x.date === c.date && x.amount === c.amount && (x.n || 1) === (c.n || 1))) charges.push(c);
       await progress(`Read ${charges.length} Amazon charges (page ${n})…`);
       if (found.length && oldestOf(found, 'date') < cutoff) break;
       // A page with nothing new counts toward stopping; a page of only pending charges (none read) counts as neither.

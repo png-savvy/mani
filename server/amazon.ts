@@ -18,6 +18,7 @@ export interface AmazonCharge {
   date: string; // YYYY-MM-DD, the day Amazon charged the card
   amount: number; // cents; negative = charge, positive = refund (same sign convention as bank transactions)
   last4?: string | null; // last 4 digits of the card charged, when Amazon shows it
+  seq?: number; // 2, 3, … when Amazon lists the very same charge (order, day, amount) more than once
 }
 
 export interface AmazonOrder {
@@ -68,7 +69,8 @@ function cleanCharge(c: any): AmazonCharge | null {
   const amount = Number(c?.amount);
   const last4 = c?.last4 && /^\d{4}$/.test(String(c.last4)) ? String(c.last4) : null;
   if (!ORDER_ID.test(orderId) || !isValidISODate(date) || !Number.isInteger(amount) || amount === 0) return null;
-  return { orderId, date, amount, last4 };
+  const seq = Number.isInteger(c?.n) && c.n >= 1 && c.n <= 50 ? Number(c.n) : 1;
+  return { orderId, date, amount, last4, seq };
 }
 
 function cleanOrder(o: any): AmazonOrder | null {
@@ -89,8 +91,8 @@ export const importAmazon = db.transaction((body: { charges?: unknown[]; orders?
   const orders = (Array.isArray(body.orders) ? body.orders : []).slice(0, 1000).map(cleanOrder).filter(Boolean) as AmazonOrder[];
 
   const insCharge = db.prepare(
-    `INSERT INTO amazon_charges (order_id, date, amount, last4) VALUES (?, ?, ?, ?)
-     ON CONFLICT(order_id, date, amount) DO UPDATE SET last4 = COALESCE(excluded.last4, amazon_charges.last4), estimated = 0`,
+    `INSERT INTO amazon_charges (order_id, date, amount, last4, seq) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(order_id, date, amount, seq) DO UPDATE SET last4 = COALESCE(excluded.last4, amazon_charges.last4), estimated = 0`,
   );
   for (const c of charges) {
     // An exact charge replaces one worked out from the order total.
@@ -101,7 +103,7 @@ export const importAmazon = db.transaction((body: { charges?: unknown[]; orders?
       continue;
     }
     for (const e of est) dropCharge(e);
-    insCharge.run(c.orderId, c.date, c.amount, c.last4 ?? null);
+    insCharge.run(c.orderId, c.date, c.amount, c.last4 ?? null, c.seq ?? 1);
   }
 
   const upOrder = db.prepare(

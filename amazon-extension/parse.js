@@ -35,7 +35,8 @@ export function tokensFromDocument(doc) {
  * Charges from the "Your Payments → Transactions" page. Each row reads, in order:
  *   Nov 13, 2026 · Amazon.com · Prime Visa •••• 1234 · Order #114-1000001-1000001 · -$21.98 · [Pending]
  * Rows marked Pending haven't been charged yet (they come back as completed charges later) and are skipped.
- * Returns [{ orderId, date, amount (cents, negative = charge, positive = refund), last4 }].
+ * Returns [{ orderId, date, amount (cents, negative = charge, positive = refund), last4, n? }]; n (2, 3, …) marks a
+ * repeat of the very same charge.
  */
 export function parseTransactionTokens(tokens) {
   // Each date starts a new row.
@@ -61,14 +62,22 @@ export function parseTransactionTokens(tokens) {
     const refund = sign === '+' || (!sign && /refund/i.test(text));
     charges.push({ orderId: ids[0].toUpperCase(), date: r.date, amount: refund ? cents : -cents, last4: LAST4.exec(text)?.[1] ?? null });
   }
-  // The same charge can be printed twice (e.g. a summary and a detail); keep one.
-  const seen = new Set();
-  return charges.filter((c) => {
-    const k = `${c.orderId}|${c.date}|${c.amount}`;
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
+  // Amazon really does charge one order twice for the same amount on the same day (two identical parcels), so repeats
+  // are kept and numbered (n: 2, 3, …). The one exception: when every single charge on the page appears an even number
+  // of times, the page itself was printed twice (a summary and a detail), and each is counted half as often.
+  const count = new Map();
+  const key = (c) => `${c.orderId}|${c.date}|${c.amount}`;
+  for (const c of charges) count.set(key(c), (count.get(key(c)) || 0) + 1);
+  const doubled = count.size > 1 && [...count.values()].every((n) => n % 2 === 0);
+  const seen = new Map();
+  const out = [];
+  for (const c of charges) {
+    const n = (seen.get(key(c)) || 0) + 1;
+    if (n > count.get(key(c)) / (doubled ? 2 : 1)) continue;
+    seen.set(key(c), n);
+    out.push(n > 1 ? { ...c, n } : c);
+  }
+  return out;
 }
 
 /**

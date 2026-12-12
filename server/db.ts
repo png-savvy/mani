@@ -221,6 +221,27 @@ db.exec(`CREATE TABLE IF NOT EXISTS amazon_charges (
 // payments page no longer shows.
 addColumn('amazon_orders', 'total', 'INTEGER');
 addColumn('amazon_charges', 'estimated', 'INTEGER NOT NULL DEFAULT 0');
+// Amazon sometimes charges one order twice for the same amount on the same day (two identical parcels). `seq` tells
+// those apart (1, 2, …). The table's original uniqueness rule had no room for that, so it is rebuilt once.
+if (!(db.prepare(`PRAGMA table_info(amazon_charges)`).all() as { name: string }[]).some((c) => c.name === 'seq')) {
+  db.transaction(() => {
+    db.exec(`CREATE TABLE amazon_charges_new (
+      id INTEGER PRIMARY KEY,
+      order_id TEXT NOT NULL,
+      date TEXT NOT NULL,
+      amount INTEGER NOT NULL,
+      last4 TEXT,
+      txn_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+      estimated INTEGER NOT NULL DEFAULT 0,
+      seq INTEGER NOT NULL DEFAULT 1,
+      UNIQUE(order_id, date, amount, seq)
+    )`);
+    db.exec(`INSERT INTO amazon_charges_new (id, order_id, date, amount, last4, txn_id, estimated)
+      SELECT id, order_id, date, amount, last4, txn_id, estimated FROM amazon_charges`);
+    db.exec(`DROP TABLE amazon_charges`);
+    db.exec(`ALTER TABLE amazon_charges_new RENAME TO amazon_charges`);
+  })();
+}
 // Devices that asked for push notifications (see push.ts).
 db.exec(`CREATE TABLE IF NOT EXISTS push_subscriptions (
   id INTEGER PRIMARY KEY,

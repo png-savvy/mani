@@ -137,6 +137,25 @@ test('identical charges on the same card and day are paired off in order, one or
   assert.deepEqual(['i1', 'i2', 'i3'].map(memo).sort(), ['Amazon: Thing 1', 'Amazon: Thing 2', 'Amazon: Thing 3']);
 });
 
+test('one order charged twice for the same amount on the same day labels both bank transactions', () => {
+  const row = (date: string) => [date, 'AMZN Mktp US', 'Prime Visa •••• 1234', 'Order #131-0000000-0000001', '-$27.76', 'Charged'];
+  const other = ['December 1, 2026', 'Amazon.com', 'Prime Visa •••• 1234', 'Order #131-0000000-0000002', '-$5.00', 'Charged'];
+  const read = parse.parseTransactionTokens([...row('December 9, 2026'), ...row('December 9, 2026'), ...other]);
+  assert.deepEqual(read.map((c: { amount: number; n?: number }) => [c.amount, c.n ?? 1]), [[-2776, 1], [-2776, 2], [-500, 1]]);
+  // A page printed twice over is still read once.
+  assert.equal(parse.parseTransactionTokens([...row('December 9, 2026'), ...other, ...row('December 9, 2026'), ...other]).length, 2);
+
+  importTransactions(card.id, [
+    { importId: 'j1', date: d(50), amount: -2776, payeeName: 'AMAZON MKTPL' },
+    { importId: 'j2', date: d(50), amount: -2776, payeeName: 'AMAZON MKTPL' },
+  ]);
+  const charge = { orderId: '131-0000000-0000001', date: d(51), amount: -2776 };
+  importAmazon({ charges: [charge, { ...charge, n: 2 }], orders: [{ orderId: charge.orderId, items: ['Dog food'] }] });
+  assert.deepEqual([memo('j1'), memo('j2')].sort(), ['Amazon (charge 1 of 2): Dog food', 'Amazon (charge 2 of 2): Dog food']);
+  importAmazon({ charges: [charge, { ...charge, n: 2 }] }); // reading it again adds nothing
+  assert.equal((db.prepare(`SELECT COUNT(*) n FROM amazon_charges WHERE order_id = ?`).get(charge.orderId) as { n: number }).n, 2);
+});
+
 test('orders without an exact charge are matched by their total, with a wider date window', () => {
   importTransactions(card.id, [
     { importId: 'e1', date: d(20), amount: -2489, payeeName: 'AMAZON MKTPL' },

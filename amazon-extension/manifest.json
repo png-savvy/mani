@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Mani Amazon",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Sends your Amazon order details to your own Mani budget, so Amazon charges show what you bought.",
   "permissions": [
     "alarms",
